@@ -14,9 +14,9 @@ async function handler(){const module=await import('../../server/http/auth-link-
 const failure=(code:string)=>(error:unknown)=>error instanceof IdentityError&&error.code===code;
 test('링크 HTTP helper는 HttpOnly challenge로 검증하고 기존 secure 쿠키를 반환한다',async()=>{
  const handle=await handler();const authService={verifyEmailLink:async(c:string,t:unknown)=>{assert.equal(c,challenge);assert.deepEqual(t,tokens);return {sessionToken:session,me};}} as AuthService;
- const result=await handle(request(),{config,authService});assert.deepEqual(result.me,me);
+ const result=await handle(request(),{config,authService});assert.deepEqual(result.body,{me});
  assert.equal(result.cookies.length,2);assert.match(result.cookies[0]!,/^__Host-tripmoney_session=/);assert.match(result.cookies[0]!,/; Path=\/; HttpOnly; SameSite=Lax; Secure$/);assert.match(result.cookies[1]!,/^__Host-tripmoney_challenge=; Max-Age=0;/);
- assert.ok(!JSON.stringify(result.me).includes(tokens.refreshToken));
+ assert.ok(!JSON.stringify(result.body).includes(tokens.refreshToken));
 });
 for(const [label,body,cookie,code] of [
  ['누락 challenge',tokens,'','unauthenticated'],['추가 key',{...tokens,userId:'attacker'},undefined,'validation'],

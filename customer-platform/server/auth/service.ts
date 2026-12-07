@@ -1,17 +1,18 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { IdentityError, type ProviderTokens, type VerifiedSession } from '../../core/contracts.js';
+import { isInviteTokenShape } from '../../core/token.js';
 import { seal, open } from './crypto.js';
 import { readProviderTokens } from './provider-tokens.js';
 import { readEmailLinkTokens, type EmailLinkTokens, type VerifiedAuthProvider } from './provider.js';
 import type { AuthStore, SessionLease, StoredAuthSession } from './store-contract.js';
 
 export interface AuthService {
-  requestCode(email: string, clientHash: string): Promise<{ challengeToken: string }>;
+  requestCode(email: string, clientHash: string, inviteToken?: string): Promise<{ challengeToken: string }>;
   verifyCode(challengeToken: string, code: string): Promise<{
     sessionToken: string; me: { userId: string; email: string; expiresAt: string };
   }>;
   verifyEmailLink?(challengeToken: string, tokens: EmailLinkTokens): Promise<{
-    sessionToken: string; me: { userId: string; email: string; expiresAt: string };
+    sessionToken: string; me: { userId: string; email: string; expiresAt: string }; inviteToken?: string;
   }>;
   authenticate(sessionToken: string): Promise<VerifiedSession>;
   logout(sessionToken: string): Promise<void>;
@@ -22,7 +23,7 @@ export type AuthServiceConfig = {
 };
 const unavailable = () => new IdentityError('unavailable', '인증 확인을 잠시 사용할 수 없습니다.');
 const unauthenticated = () => new IdentityError('unauthenticated', '다시 로그인해 주세요.');
-const validation = (field: 'email' | 'code' | 'clientHash') =>
+const validation = (field: 'email' | 'code' | 'clientHash' | 'inviteToken') =>
   new IdentityError('validation', '입력 형식을 확인해 주세요.', field);
 function safe(error: unknown): IdentityError {
   if (error instanceof IdentityError) {
@@ -41,6 +42,18 @@ function email(value: unknown): string {
   if (!result || result.length > 254 || /[\s\p{Cc}]/u.test(result)
     || !/^[^ @]+@[^ @]+[.][^ @]+$/.test(result)) throw validation('email');
   return result;
+}
+// Pending challenges created by older servers contain the normalized email alone.
+function readChallenge(value: unknown): { email: string; inviteToken?: string } {
+  try {
+    if (typeof value === 'string' && email(value) === value) return { email: value };
+    if (value && typeof value === 'object' && Object.keys(value).length === 2
+      && 'email' in value && 'inviteToken' in value && email(value.email) === value.email
+      && isInviteTokenShape(value.inviteToken)) {
+      return { email: value.email, inviteToken: value.inviteToken };
+    }
+  } catch { throw unavailable(); }
+  throw unavailable();
 }
 function nonceHash(value: unknown): string {
   if (typeof value !== 'string' || value.length !== 43 || /[^A-Za-z0-9_-]/.test(value)
@@ -83,15 +96,10 @@ export function createAuthService(config: AuthServiceConfig): AuthService {
       throw error;
     }
   };
-  const verifyChallenge = async (hash: string, resolveTokens: (email: string) => Promise<ProviderTokens>) => {
+  const verifyChallenge = async (hash: string, resolveTokens: (email: string) => Promise<ProviderTokens>, includeInvite = false) => {
     return store.withChallenge(hash, async (lease) => {
       const reserved = await lease.reserveAttempt();
-      let normalized: string;
-      try {
-        const value = open(reserved.emailCipher, keys, `challenge:${hash}`);
-        normalized = email(value);
-        if (value !== normalized) throw unavailable();
-      } catch { throw unavailable(); }
+      const { email: normalized, inviteToken } = readChallenge(open(reserved.emailCipher, keys, `challenge:${hash}`));
       const value = await resolveTokens(normalized);
       let verified: ProviderTokens | undefined;
       try {
@@ -101,7 +109,8 @@ export function createAuthService(config: AuthServiceConfig): AuthService {
         const result = await lease.consumeAndCreateSession({ hash: sessionHash,
           userId: verified.userId, providerSessionId: verified.providerSessionId,
           tokensCipher: seal(verified, kid, keys, `session:${sessionHash}`) });
-        return { sessionToken, me: { userId: verified.userId, email: normalized, expiresAt: result.expiresAt } };
+        return { sessionToken, me: { userId: verified.userId, email: normalized, expiresAt: result.expiresAt },
+          ...(includeInvite && inviteToken ? { inviteToken } : {}) };
       } catch (error) {
         if (verified) { try { await provider.revoke(verified); } catch { /* Best effort after a failed local save. */ } }
         throw error;
@@ -109,12 +118,14 @@ export function createAuthService(config: AuthServiceConfig): AuthService {
     });
   };
   return {
-    requestCode(rawEmail, clientHash) { return guarded(async () => {
+    requestCode(rawEmail, clientHash, inviteToken) { return guarded(async () => {
       const normalized = email(rawEmail);
       if (typeof clientHash !== 'string' || clientHash.length !== 64 || /[^0-9a-f]/.test(clientHash)) throw validation('clientHash');
       const challengeToken = randomBytes(32).toString('base64url');
       const hash = nonceHash(challengeToken);
-      await store.reserveChallenge({ hash, emailCipher: seal(normalized, kid, keys, `challenge:${hash}`),
+      if (inviteToken !== undefined && (!provider.verifyEmailLink || !isInviteTokenShape(inviteToken))) throw validation('inviteToken');
+      const payload = inviteToken ? { email: normalized, inviteToken } : normalized;
+      await store.reserveChallenge({ hash, emailCipher: seal(payload, kid, keys, `challenge:${hash}`),
         emailKey: createHmac('sha256', rateKey).update(`auth-email:${normalized}`).digest('hex'), clientHash });
       try {
         await provider.requestCode(normalized);
@@ -134,7 +145,7 @@ export function createAuthService(config: AuthServiceConfig): AuthService {
       const hash = nonceHash(challengeToken);
       const value = readEmailLinkTokens(tokens);
       if (!provider.verifyEmailLink) throw unavailable();
-      return verifyChallenge(hash, (normalized) => provider.verifyEmailLink!(normalized, value));
+      return verifyChallenge(hash, (normalized) => provider.verifyEmailLink!(normalized, value), true);
     }); },
     authenticate(sessionToken) { return guarded(async () => {
       const hash = nonceHash(sessionToken);

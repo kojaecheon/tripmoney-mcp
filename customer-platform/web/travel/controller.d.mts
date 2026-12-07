@@ -12,7 +12,7 @@ export interface TravelState {
 export interface TravelController {
  readonly state:TravelState;
  subscribe(listener:(state:TravelState)=>void):()=>void;
- setAccount(accountId:string|null):Promise<boolean>; setInviteToken(token:string|null):Promise<boolean>; recheckAccount():Promise<boolean>; refresh():Promise<boolean>; selectTrip(id:string):Promise<boolean>;
+ setAccount(accountId:string|null):Promise<boolean>; inviteForLogin():string|null; setInviteToken(token:string|null):Promise<boolean>; recheckAccount():Promise<boolean>; refresh():Promise<boolean>; selectTrip(id:string):Promise<boolean>;
  showCreate():void; setCreateField(field:string,value:string|number):void; setSettingsField(field:string,value:string|number):void;
  saveTrip():Promise<boolean>; saveSettings():Promise<boolean>; setInviteRole(role:string):void; issueInvite():Promise<boolean>;
  manageMember(id:string,role:'editor'|'viewer',active?:boolean):Promise<boolean>; confirmRemove(id:string|null):void; removeMember(id:string):Promise<boolean>;

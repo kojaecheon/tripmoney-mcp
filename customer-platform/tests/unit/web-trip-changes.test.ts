@@ -134,6 +134,8 @@ test('app gates change requests on public config and refreshes through existing 
   let refreshes=0,rechecks=0,clearedCookies=0;
   const kakaoConfigs:unknown[]=[];
   const startup:string[]=[],callbackLoads:string[]=[];
+  const inviteToken='test.10000000-0000-4000-8000-000000000003.'+'A'.repeat(43);
+  const loginRequests:unknown[][]=[];
   const requests:{signal:AbortSignal;pending:ReturnType<typeof deferred<{tripId:string;revision:number}>>}[]=[];
   const travelRequests:unknown[][]=[];
   const events=new Map<string,()=>void>();
@@ -142,9 +144,10 @@ test('app gates change requests on public config and refreshes through existing 
   const document={hidden:false,getElementById:(id:string)=>id==='login-link-notice'?loginLinkNotice:ui,body:ui,addEventListener:(name:string,fn:()=>void)=>events.set(name,fn),removeEventListener:(name:string)=>events.delete(name)};
   const navigator={onLine:true};
   const window={location:{pathname:'/',origin:'http://localhost'},addEventListener:(name:string,fn:()=>void)=>events.set(name,fn),removeEventListener:(name:string)=>events.delete(name)};
-  const travel={state:{accountId:null as string|null,selectedTripId:null as string|null,busy:null},subscribe:()=>()=>{},async setAccount(id:string|null){this.state.accountId=id;},async recheckAccount(){rechecks++;},destroy(){}};
+  const travel={state:{accountId:null as string|null,selectedTripId:null as string|null,busy:null},subscribe:()=>()=>{},
+    inviteForLogin:()=>inviteToken,setInviteToken(token:string|null){startup.push(token===inviteToken?'restore invite':'read empty link');},async setAccount(id:string|null){this.state.accountId=id;},async recheckAccount(){rechecks++;},destroy(){}};
   const ledger={state,subscribe(fn:typeof ledgerListen){ledgerListen=fn;fn(state);return()=>{};},setContext(){},async refresh(){refreshes++;},resume(){},destroy(){}};
-  const fixture={startup,callbackLoads,callbackStatus:'idle',api:{waitForChanges(_id:string,_after:number,_account:string,signal:AbortSignal){const pending=deferred<{tripId:string;revision:number}>();requests.push({signal,pending});return pending.promise;},logout(){clearedCookies++;}},
+  const fixture={startup,callbackLoads,inviteToken,accountId,callbackStatus:'idle',requestCode:(_email:string)=>{},api:{requestCode(...args:unknown[]){loginRequests.push(args);},waitForChanges(_id:string,_after:number,_account:string,signal:AbortSignal){const pending=deferred<{tripId:string;revision:number}>();requests.push({signal,pending});return pending.promise;},logout(){clearedCookies++;}},
     travel,ledger,queue:{request:(...args:unknown[])=>travelRequests.push(args),sync(){},destroy(){}},
     auth:{state:authState,subscribe(fn:typeof authListen){authListen=fn;fn(authState);return()=>{};},destroy(){},bootstrap(){}},
     widget:{updateContext(){},configure(){},configureGoogle(){},destroy(){}},kakao:{updateContext(){},configure(config:unknown){kakaoConfigs.push(config);},destroy(){}},view:{destroy(){}}};
@@ -157,8 +160,8 @@ test('app gates change requests on public config and refreshes through existing 
   const prefix='const f=globalThis.__tripChangesAppFixture;';
   const modules:Record<string,string>={
     './api.mjs':prefix+'export const createApi=()=>{f.startup.push("api");return f.api;};',
-    './auth/email-link.mjs':prefix+'f.callbackLoads.push("email-link");export const completeEmailLink=async()=>{f.startup.push("callback");return {status:f.callbackStatus};};',
-    './auth/controller.mjs':prefix+'export const createAuthController=()=>f.auth;',
+    './auth/email-link.mjs':prefix+'f.callbackLoads.push("email-link");export const completeEmailLink=async()=>{f.startup.push("callback");return {status:f.callbackStatus,inviteToken:f.inviteToken,accountId:f.accountId,message:"로그인 링크를 확인하지 못했습니다."};};',
+    './auth/controller.mjs':prefix+'export const createAuthController=api=>{f.requestCode=api.requestCode;return f.auth;};',
     './travel/controller.mjs':prefix+'export const createTravelController=()=>f.travel;export const readInviteFragment=()=>null;export const readSharedTripFragment=()=>null;',
     './ledger/controller.mjs':prefix+`export {createTripChangesController} from ${JSON.stringify(pathToFileURL(new URL('../../web/ledger/controller.mjs',import.meta.url).pathname).href)};export const createLedgerController=()=>f.ledger;export const createTravelRefreshQueue=()=>f.queue;`,
     './maps/view.mjs':prefix+'export const mountMaps=()=>f.widget;export const createGoogleSdkLoader=()=>null;',
@@ -188,6 +191,22 @@ test('app gates change requests on public config and refreshes through existing 
   await import(moduleUrl(source+'\n// successful callback navigation'));
   assert.deepEqual(startup,['callback'],'successful callback skips normal startup while navigation completes');
   assert.deepEqual(callbackLoads,['email-link'],'the callback route loads its handler lazily');
+  fixture.callbackStatus='invite';startup.length=0;
+  authState.phase='checking';authState.me=null;authState.config={mode:'customer',authMethod:'email-link'};
+  await import(moduleUrl(source+'\n// recovered invitation after callback'));
+  assert.deepEqual(startup,['callback','api']);
+  fixture.requestCode('friend@example.invalid');
+  authState.config={mode:'local-demo'};
+  fixture.requestCode('friend@example.invalid');
+  assert.deepEqual(loginRequests,[['friend@example.invalid',inviteToken],['friend@example.invalid']]);
+  authState.phase='authenticated';authState.me={userId:accountId};
+  authListen(authState);
+  assert.deepEqual(startup,['callback','api','restore invite']);
+  events.get('pagehide')!();
+  authState.me={userId:otherId};startup.length=0;
+  await import(moduleUrl(source+'\n// another account replaced the callback cookie'));
+  assert.deepEqual(startup,['callback','api','read empty link']);
+  events.get('pagehide')!();
   fixture.callbackStatus='error';startup.length=0;
   await import(moduleUrl(source+'\n// failed callback normal login'));
   assert.deepEqual(startup.slice(0,2),['callback','api']);

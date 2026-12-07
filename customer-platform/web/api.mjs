@@ -44,7 +44,7 @@ export function parsePlaceReference(value) {
       Object.keys(value).length !== 2) throw new ApiError(0,'invalid_response');
   return {provider:value.provider,placeId:value.placeId};
 }
-function parseMe(body) {
+export function parseMe(body) {
   const me = body?.me;
   if (!object(me) || typeof me.userId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(me.userId)
     || typeof me.email !== 'string' || me.email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(me.email)
@@ -52,6 +52,11 @@ function parseMe(body) {
   return { me: { userId: me.userId, email: me.email, expiresAt: me.expiresAt } };
 }
 
+export function isInviteContinuation(value) {
+  if (typeof value !== 'string' || value.length > 97) return false;
+  const match = /^([A-Za-z0-9_-]{1,16})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/.exec(value);
+  return match?.[0] === value && !['__proto__','prototype','constructor'].includes(match[1]);
+}
 export function createApi(fetchFn = globalThis.fetch) {
   let kakaoLive;
   const liveKakao=()=>kakaoLive??=import('./kakao/api.mjs').then(({createKakaoLiveApi})=>createKakaoLiveApi(call,{ledgerId}));
@@ -96,7 +101,8 @@ export function createApi(fetchFn = globalThis.fetch) {
       return { mode: 'local-demo', mailDelivery: false, code: '123456',...extra };
     }),
     me: () => call('me', 'GET', undefined, parseMe),
-    requestCode: email => call('auth/request-code', 'POST', { email }, body => {
+    requestCode: (email, inviteToken) => call('auth/request-code', 'POST',
+      isInviteContinuation(inviteToken) ? { email, inviteToken } : { email }, body => {
       if (!['로컬 인증번호를 입력해 주세요.','이메일로 받은 인증번호를 입력해 주세요.','로그인을 요청한 브라우저에서 이메일의 로그인 링크를 열어 주세요.'].includes(body.message)) throw new ApiError(0, 'invalid_response');
       return { message: body.message };
     }),

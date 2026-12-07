@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { IdentityError } from '../../core/contracts.js';
+import { makeInviteToken } from '../../core/token.js';
+import { createAuthService } from '../../server/auth/service.js';
+import { createLocalAuthStore } from '../../server/local/auth-store.js';
 import { createAuthProvider } from '../../server/auth/provider.js';
 const url='https://agddopryfqsyfshoowgk.supabase.co';
 const userId='11111111-1111-4111-8111-111111111111';
@@ -48,3 +51,33 @@ for(const patch of [{refreshToken:'synthetic_refresh\n'},{accessToken:jwt()+'\n'
   assert.equal(calls,0);
  });
 }
+
+test('the verified email challenge returns its own invitation only after successful authentication', async () => {
+ const inviteToken = makeInviteToken(userId, 'test', Buffer.alloc(32, 4));
+ let requested:unknown;
+ let verifiedEmail=email;
+ const provider=createAuthProvider({...config,emailRedirectTo:'https://tripmoney.example/auth/callback',
+  fetcher:async(input,init)=>{
+   if(String(input).includes('/otp')){requested=JSON.parse(String(init?.body));return response({});}
+   return response(user({email:verifiedEmail}));
+  }});
+ const store=createLocalAuthStore();
+ const reserveChallenge=store.reserveChallenge;
+ store.reserveChallenge=async input=>{
+  assert.ok(!input.emailCipher.includes(inviteToken));
+  assert.ok(!input.emailCipher.includes(email));
+  return reserveChallenge(input);
+ };
+ const auth=createAuthService({store,provider,kid:'k',keys:{k:Buffer.alloc(32,2)},rateKey:Buffer.alloc(32,3)});
+ const tokens={accessToken:jwt(),refreshToken:'synthetic_refresh'};
+ const {challengeToken}=await auth.requestCode(' TESTER@example.com ', 'a'.repeat(64), inviteToken);
+ assert.equal((requested as {email:string}).email,email);
+ assert.ok(!JSON.stringify(requested).includes(inviteToken));
+ await assert.rejects(auth.verifyEmailLink!(Buffer.alloc(32,10).toString('base64url'),tokens));
+ verifiedEmail='other@example.com';
+ await assert.rejects(auth.verifyEmailLink!(challengeToken,tokens),failure('unauthenticated'));
+ verifiedEmail=email;
+ const result=await auth.verifyEmailLink!(challengeToken,tokens);
+ assert.equal(result.inviteToken,inviteToken);
+ await assert.rejects(auth.verifyEmailLink!(challengeToken,tokens));
+});

@@ -136,11 +136,13 @@ export function createCustomerAuthServer({ config, authService, identityService,
       }
       if(kakaoWeb&&kakaoService) {json(200,await handleKakaoWeb(req,path,{config,authService,kakaoService}));return;}
       if (req.method === 'POST' && route) {
-        if(linkRoute){const result=await handleAuthLinkRoute(req,{config,authService});res.setHeader('Set-Cookie',result.cookies);json(200,{me:result.me});return;}
+        if(linkRoute){const result=await handleAuthLinkRoute(req,{config,authService});res.setHeader('Set-Cookie',result.cookies);json(200,result.body);return;}
         if (path.endsWith('/request-code')) {
-          const body = await readBody(req, 'email');
+          const body = await readBody(req, 'email', config.mode === 'customer' && config.authMethod === 'email-link');
           const clientHash = createHmac('sha256', config.clientKey).update(`auth-client:${clientAddress(req,config)}`).digest('hex');
-          const result = await authService.requestCode(body.email!, clientHash);
+          const result = body.inviteToken
+            ? await authService.requestCode(body.email!, clientHash, body.inviteToken)
+            : await authService.requestCode(body.email!, clientHash);
           res.setHeader('Set-Cookie', serializeCookie(config, 'challenge', result.challengeToken, 600));
           json(200, { message: config.mode==='customer'?(config.authMethod==='email-link'?'로그인을 요청한 브라우저에서 이메일의 로그인 링크를 열어 주세요.':'이메일로 받은 인증번호를 입력해 주세요.'):'로컬 인증번호를 입력해 주세요.' }); return;
         }
