@@ -29,17 +29,23 @@ export function makeInviteToken(id: string, kid: string, key: Buffer): string {
   return `${prefix}.${mac}`;
 }
 
+function readInviteTokenShape(token: unknown): RegExpExecArray | null {
+  if (typeof token !== 'string' || token.length > 97) return null;
+  const match = tokenPattern.exec(token);
+  return match?.[0] === token && validKid(match[1]!) ? match : null;
+}
+
+export function isInviteTokenShape(token: unknown): token is string {
+  return readInviteTokenShape(token) !== null;
+}
+
 export function verifyInviteToken(token: string, keys: Record<string, Buffer>): {
   id: string; kid: string; hash: string;
 } {
-  if (typeof token !== 'string' || token.length > 97 || !keys || typeof keys !== 'object') {
-    return unavailable();
-  }
-  const match = tokenPattern.exec(token);
-  if (!match || match[0] !== token) return unavailable();
+  const match = readInviteTokenShape(token);
+  if (!match || !keys || typeof keys !== 'object') return unavailable();
   const kid = match[1]!;
   const id = match[2]!;
-  if (!validKid(kid)) return unavailable();
   // 상속된 필드나 getter를 서버 키로 해석하지 않는다.
   const descriptor = Object.getOwnPropertyDescriptor(keys, kid);
   const key: unknown = descriptor?.value;

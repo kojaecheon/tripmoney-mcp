@@ -1,4 +1,6 @@
-const failure = () => ({status:'error', message:'로그인 링크를 확인하지 못했습니다. 요청한 브라우저에서 다시 로그인해 주세요.'});
+import { isInviteContinuation, parseMe } from '../api.mjs';
+
+const failure = () => ({status:'error', message:'로그인 링크를 확인하지 못했습니다. 요청한 브라우저에서 다시 로그인해 주세요. 여행에 초대받았다면 받은 초대 링크를 먼저 다시 열어 주세요.'});
 
 // Callback secrets never leave this invocation except in the same-origin exchange body.
 export async function completeEmailLink({location, history, fetchFn = globalThis.fetch}) {
@@ -27,6 +29,15 @@ export async function completeEmailLink({location, history, fetchFn = globalThis
       headers:{'Content-Type':'application/json','X-TripMoney-Request':'1'}, body,
     });
     if (!response.ok) return failure();
+    const invitation = await response.json().then(result => {
+      if (!isInviteContinuation(result?.inviteToken)) return null;
+      const { me } = parseMe(result);
+      return { inviteToken: result.inviteToken, accountId: me.userId };
+    }).catch(() => null);
+    if (invitation) {
+      history.replaceState(null, '', '/invite');
+      return {status:'invite', ...invitation};
+    }
     location.replace('/');
     return {status:'success'};
   } catch {

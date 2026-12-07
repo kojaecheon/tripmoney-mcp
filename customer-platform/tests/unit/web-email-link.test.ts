@@ -32,3 +32,29 @@ test('callback 성공은 DOM과 브라우저 storage를 읽거나 쓰지 않는�
  const complete=await load();const b=browser();
  assert.deepEqual(await complete({...b,fetchFn:async()=>new Response('{}')}),{status:'success'});
 });
+
+test('callback success restores the invitation through memory with no token in the URL', async () => {
+ const complete = await load();
+ const b = browser();
+ const inviteToken = 'test.10000000-0000-4000-8000-000000000003.' + 'A'.repeat(43);
+ const me={userId:'10000000-0000-4000-8000-000000000001',email:'traveler@example.invalid',expiresAt:'2099-01-01T00:00:00.000Z'};
+ const result = await complete({...b, fetchFn: async () => Response.json({ me, inviteToken })});
+ assert.deepEqual(result, {status:'invite', inviteToken, accountId:me.userId});
+ assert.deepEqual(b.events, [['history',null,'','/auth/callback'],['history',null,'','/invite']]);
+});
+test('callback success ignores an invalid invitation continuation', async () => {
+ const complete = await load();
+ for (const inviteToken of ['https://outside.invalid', 'a'.repeat(98), {token:'private'}, 'test\n']) {
+  const b = browser();
+  assert.deepEqual(await complete({...b,fetchFn:async()=>Response.json({inviteToken})}), {status:'success'});
+  assert.deepEqual(b.events, [['history',null,'','/auth/callback'],['navigate','/']]);
+ }
+});
+
+test('the callback cannot offer an invite without a verified account in the response',async()=>{
+ const complete=await load();
+ const b=browser();
+ const inviteToken='test.10000000-0000-4000-8000-000000000003.'+'A'.repeat(43);
+ assert.deepEqual(await complete({...b,fetchFn:async()=>Response.json({inviteToken})}),{status:'success'});
+ assert.deepEqual(b.events, [['history',null,'','/auth/callback'],['navigate','/']]);
+});

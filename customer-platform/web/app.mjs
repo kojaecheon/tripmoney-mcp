@@ -12,18 +12,38 @@ import {createPlanningRecovery} from './planning-recovery.mjs';
 import {mountRecommendation} from './recommendation/view.mjs';
 import {mountKakaoChannel} from './kakao-local/view.mjs';
 
-const callbackResult=window.location.pathname==='/auth/callback'?await (await import('./auth/email-link.mjs')).completeEmailLink({location:window.location,history:window.history}):{status:'idle'};
-if(callbackResult.status==='error'){
- const notice=document.getElementById('login-link-notice');
- if(notice){notice.textContent='로그인 링크를 확인하지 못했습니다. 요청한 브라우저에서 다시 로그인해 주세요.';notice.hidden=false;}
+await openApp();
+
+async function openApp() {
+  if (window.location.pathname !== '/auth/callback') {
+    startApp();
+    return;
+  }
+  const { completeEmailLink } = await import('./auth/email-link.mjs');
+  const result = await completeEmailLink({location:window.location,history:window.history});
+  if (result.status === 'success') return;
+  if (result.status === 'error') {
+    const notice = document.getElementById('login-link-notice');
+    if (notice) {
+      notice.textContent = result.message;
+      notice.hidden = false;
+    }
+  }
+  startApp(result.status === 'invite' ? result : null);
 }
-if(callbackResult.status!=='success')startApp();
-function startApp(){
+function startApp(continuedInvite=null){
 const api = createApi();
 const notices = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tripmoney-account') : null;
 // Each tab checks its own cookie after a successful authentication change.
 const authApi = {
   ...api,
+  requestCode(email) {
+    const config = auth.state.config;
+    if (config?.mode === 'customer' && config.authMethod === 'email-link') {
+      return api.requestCode(email, travel.inviteForLogin());
+    }
+    return api.requestCode(email);
+  },
   async verifyCode(code) {
     const result = await api.verifyCode(code);
     notices?.postMessage('changed');
@@ -90,7 +110,10 @@ const kakaoChannel=mountKakaoChannel(kakaoRoot,{api,onSaved:onPlanningSaved,onUn
 function consumeFragment(initial = false) {
   if (window.location.pathname !== '/invite') return;
   const hasToken = new URLSearchParams(window.location.hash.slice(1)).has('t');
-  if (hasToken || initial) void travel.setInviteToken(readInviteFragment(window.location, window.history));
+  if (hasToken || initial) {
+    continuedInvite = null;
+    void travel.setInviteToken(readInviteFragment(window.location, window.history));
+  }
 }
 function showSharedTripNotice(message) {
   if (!sharedTripNotice) return;
@@ -131,7 +154,7 @@ function skipToSharedTripContent(event) {
   event.preventDefault();
   main.focus();
 }
-consumeFragment(true);
+if (!continuedInvite) consumeFragment(true);
 window.addEventListener('hashchange', onHashChange);
 document.addEventListener('click', skipToSharedTripContent);
 
@@ -176,6 +199,12 @@ function connectAuth() {
     document.body.classList.toggle('signed-in', Boolean(signedIn));
     authRoot.setAttribute('aria-label', signedIn ? '내 로그인 정보' : '로그인');
     const next = signedIn ? state.me.userId : null;
+    // A different tab may have replaced the shared session since the link exchange.
+    if (continuedInvite && (signedIn || state.phase === 'email')) {
+      const { accountId: verifiedAccount, inviteToken } = continuedInvite;
+      continuedInvite = null;
+      void travel.setInviteToken(next === verifiedAccount ? inviteToken : null);
+    }
     if (accountId !== next) {
       accountId = next;
       requestedTrip = readSharedTripFragment(window.location);
@@ -222,6 +251,7 @@ connectAuth();
 function cleanup(event) {
   if (disposed) return;
   disposed = true;
+  continuedInvite = null;
   notices?.close();
   window.removeEventListener('hashchange', onHashChange);
   window.removeEventListener('focus', onVisible);

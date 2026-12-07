@@ -13,7 +13,7 @@ export type PublicConfig = ({ mode:'local-demo';mailDelivery:false;code:'123456'
 export interface CustomerApi {
   publicConfig(): Promise<PublicConfig>;
   me(): Promise<{ me: AuthMe }>;
-  requestCode(email: string): Promise<{ message: string }>;
+  requestCode(email: string, inviteToken?: string | null): Promise<{ message: string }>;
   verifyCode(code: string): Promise<{ me: AuthMe }>;
   logout(): Promise<void>;
 }
@@ -24,6 +24,8 @@ export class ApiError extends Error {
   reason?: 'alias_taken'|'member_limit';
   constructor(status: number, code: string, field?: string, reason?: string);
 }
+export function parseMe(body: unknown): { me: AuthMe };
+export function isInviteContinuation(value: unknown): value is string;
 export function createApi(fetchFn?: (url: string, init: RequestInit) => Promise<Response>): CustomerApi & IdentityApi & LedgerApi & PlanningApi & Phase2Api & ChangesApi & KakaoLiveApi;
 
 export interface ChangesApi {

@@ -219,3 +219,55 @@ test('hidden action restores row summary or heading without stealing focus from 
  focused='';doc.activeElement=removed;focusAfterAction(doc,removed,[null,heading]);assert.equal(focused,'heading');
  focused='';doc.activeElement=node('other',false);focusAfterAction(doc,removed,[summary,heading]);assert.equal(focused,'');
 });
+
+test('expiry while inspecting an invitation keeps it available for email login but explicit logout clears it', async () => {
+ const inviteToken='sensitive-test-invite';
+ let denied=true;
+ const c=ready({inspectInvite:async token=>{
+  assert.equal(token,inviteToken);
+  if(denied)throw new ApiError(401,'unauthenticated');
+  return pendingInvite('부산 여행');
+ }});
+ await c.setInviteToken(inviteToken);
+ await c.setAccount('a');
+ assert.equal(c.state.accountId,null);
+ assert.equal(c.inviteForLogin(),inviteToken);
+ assert.ok(!JSON.stringify(c.state).includes(inviteToken));
+ denied=false;
+ await c.setAccount('a');
+ assert.equal(c.state.invite?.state,'pending');
+ assert.equal(c.inviteForLogin(),null);
+ await c.setAccount(null);
+ assert.equal(c.inviteForLogin(),null);
+ c.destroy();
+});
+
+test('the first authenticated trip-list request may expire before an invitation is inspected', async () => {
+ const inviteToken='sensitive-test-invite';
+ const c=ready({listTrips:async()=>{throw new ApiError(401,'unauthenticated');}});
+ await c.setInviteToken(inviteToken);
+ await c.setAccount('a');
+ assert.equal(c.state.accountId,null);
+ assert.equal(c.inviteForLogin(),inviteToken);
+ c.destroy();
+});
+
+test('focus recheck retains a pending invite after expiry but discards it after an account change',async()=>{
+ let expired=false;
+ let currentAccount='a';
+ const c=ready({me:async()=>{
+  if(expired)throw new ApiError(401,'unauthenticated');
+  return {me:{userId:currentAccount,email:'a@example.invalid',expiresAt:'2026-11-09T00:00:00Z'}};
+ }});
+ await c.setInviteToken('sensitive-test-invite');
+ await c.setAccount('a');
+ expired=true;
+ await c.recheckAccount();
+ assert.equal(c.inviteForLogin(),'sensitive-test-invite');
+ expired=false;
+ await c.setAccount('a');
+ currentAccount='b';
+ await c.recheckAccount();
+ assert.equal(c.inviteForLogin(),null);
+ c.destroy();
+});

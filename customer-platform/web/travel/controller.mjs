@@ -34,7 +34,7 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
  const listeners=new Set();
  const publish = patch => { if(destroyed)return; state={...state,...patch}; for(const fn of listeners) fn(state); };
  const current = e => !destroyed && epoch===e;
- function reset({retain=false, notice=''}={}) { const account=state.accountId; if(retain && account) retainedDraft={account,draft:{...state.createDraft}}; ++epoch;settingsBase=null;token=null;shareUrl=null;pending=null;state={...fresh(),inviteNotice:notice};publish({}); }
+ function reset({retain=false, notice='', inviteToken=null}={}) { const account=state.accountId; if(retain && account) retainedDraft={account,draft:{...state.createDraft}}; ++epoch;settingsBase=null;token=inviteToken;shareUrl=null;pending=null;state={...fresh(),inviteNotice:notice};publish({}); }
  async function detail(id, e, preserve=false) {
   return targeted({tripId:id}, async () => {
    const account=state.accountId;
@@ -59,7 +59,10 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
    retainedDraft=null;reset({notice:info.message});onUnauthorized();return;
   }
   if(error instanceof ApiError && error.status===401) {
-   reset({retain:true,notice:'로그인 정보가 만료되었습니다. 다시 로그인한 뒤 받은 초대 링크를 다시 열어 주세요.'});
+   const inviteToken = ['load','inspect','accept','checkAccount'].includes(context.scope) ? token : null;
+   const notice = inviteToken ? '로그인 정보가 만료되었습니다. 다시 로그인하면 받은 초대를 이어서 확인할 수 있습니다.'
+     : '로그인 정보가 만료되었습니다. 다시 로그인한 뒤 받은 초대 링크를 다시 열어 주세요.';
+   reset({retain:true,notice,inviteToken});
    onUnauthorized();
    return;
   }
@@ -157,6 +160,7 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
    reset();token=initialToken;retainedDraft=null;publish({accountId,createDraft:restore??defaultTripDraft(),inviteNotice:notice});
    return run('load',async e=>{await list(e);if(current(e))await inspect(e);});
   },
+  inviteForLogin(){return state.accountId === null ? token : null;},
   setInviteToken(value){
    if(destroyed)return Promise.resolve(false);
    // A second invitation starts a new page lifecycle. In-flight results can never own the new link.
@@ -167,7 +171,7 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
   async recheckAccount(){
    if(!state.accountId||destroyed)return false;
    const e=epoch;
-   try{return await checkAccount(e);}catch(error){await failure(error,e,false);return false;}
+   try{return await checkAccount(e);}catch(error){await failure(error,e,false,{scope:'checkAccount'});return false;}
   },
   refresh(){return run('refresh',async e=>{await list(e);if(state.selectedTripId&&current(e)){publish({writesBlocked:false});await detail(state.selectedTripId,e,true);}if(token&&current(e))await inspect(e);});},
   selectTrip(id){if(state.busy||pending)return Promise.resolve(false);shareUrl=null;return run('detail',async e=>{publish({writesBlocked:false,shareOpen:false});await detail(id,e);});},

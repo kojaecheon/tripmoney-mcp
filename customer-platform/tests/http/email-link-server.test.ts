@@ -5,11 +5,12 @@ import {createCustomerAuthServer} from '../../server/http/server.js';
 import {readHttpConfig} from '../../server/http/config.js';
 import type {AuthService} from '../../server/auth/service.js';
 const origin='https://tripmoney.example.invalid',token=Buffer.alloc(32,8).toString('base64url');
+const inviteToken = 'test.10000000-0000-4000-8000-000000000003.' + 'A'.repeat(43);
 const me={userId:'10000000-0000-4000-8000-000000000001',email:'fixture@example.invalid',expiresAt:new Date(Date.now()+600000).toISOString()};
-async function dispatch(path:string,{link=true,method='GET',data,headers={}}:{link?:boolean;method?:string;data?:unknown;headers?:Record<string,string>}={}){
+async function dispatch(path:string,{link=true,method='GET',data,headers={},continuation}:{continuation?:string;link?:boolean;method?:string;data?:unknown;headers?:Record<string,string>}={}){
  const calls:unknown[]=[];
  const config=readHttpConfig({publicOrigin:origin,clientKey:Buffer.alloc(32,9),mode:'customer',mailDelivery:true,...(link?{authMethod:'email-link'}:{})} as any);
- const service={requestCode:async()=>({challengeToken:token}),verifyEmailLink:async(...args:unknown[])=>{calls.push(args);return{sessionToken:token,me};}} as unknown as AuthService;
+ const service={requestCode:async(...args:unknown[])=>{calls.push(args);return{challengeToken:token};},verifyEmailLink:async(...args:unknown[])=>{calls.push(args);return{sessionToken:token,me,inviteToken:continuation};}} as unknown as AuthService;
  const server=createCustomerAuthServer({config,authService:service});
  const req=Readable.from(data===undefined?[]:[Buffer.from(JSON.stringify(data))]) as any;
  const allHeaders={host:new URL(origin).host,origin,'x-tripmoney-request':'1','content-type':'application/json',cookie:`__Host-tripmoney_challenge=${token}`,...headers};
@@ -43,4 +44,27 @@ test('verify-link applies strict browser headers, challenge cookie and fixed ses
  assert.equal(verified.headers['set-cookie'].length,2);assert.ok(verified.headers['set-cookie'][0].startsWith('__Host-tripmoney_session='));
  assert.ok(verified.headers['set-cookie'][1].includes('Max-Age=0'));assert.ok(!verified.raw.includes('synthetic-'));
  assert.equal((await dispatch('/api/customer/auth/verify-link',{link:false,method:'POST',data})).status,404);
+});
+
+test('invite continuation is opt-in for email links and only returned by verified callback', async () => {
+ const data={email:'fixture@example.invalid',inviteToken};
+ const path='/api/customer/auth/request-code';
+ const requested=await dispatch(path,{method:'POST',data});
+ assert.equal(requested.status,200);
+ const [[email,clientHash,forwardedInvite]=[]]=requested.calls as string[][];
+ assert.equal(email,data.email);
+ assert.match(clientHash!,/^[0-9a-f]{64}$/);
+ assert.equal(forwardedInvite,inviteToken);
+ assert.ok(!requested.raw.includes(inviteToken));
+ for(const invalid of [
+  {link:false,data}, {data:{...data,inviteToken:inviteToken+'\n'}}, {data:{...data,extra:'unexpected'}}, {data:{...data,inviteToken:'https://outside.invalid'}},
+ ]){
+  const bad=await dispatch(path,{method:'POST',...invalid});
+  assert.equal(bad.status,422);
+  assert.deepEqual(bad.calls,[]);
+ }
+ const verified=await dispatch('/api/customer/auth/verify-link',{method:'POST',
+  data:{accessToken:'e30.e30.c3ludGhldGlj',refreshToken:'synthetic_refresh'},continuation:inviteToken});
+ assert.equal(verified.status,200);
+ assert.deepEqual(verified.body,{me,inviteToken});
 });
