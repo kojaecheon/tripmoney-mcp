@@ -28,6 +28,12 @@ export const blankExpense = (date = '', me = '') => ({
   title: '', itineraryId: null, occurredLocal: date ? date + 'T12:00' : '', currency: 'KRW', amount: '',
   payerId: me, splitIds: me ? [me] : [], refreshRate: false,
 });
+export const canSettle = member => member.active && member.role !== 'viewer';
+export const expenseMembers = (members, retained = []) => members.filter(row => canSettle(row) || retained.includes(row.id));
+export function newExpense(ledger, day) {
+  const eligible = ledger.members.filter(canSettle);
+  return {...blankExpense(day, eligible.find(row => row.isMe)?.id), splitIds: eligible.map(row => row.id)};
+}
 export const fxFields = (fx = {source: 'demo', rateMilli: 38600}) => ({
   source: fx.source, rateMilli: String(fx.rateMilli / 1000),
 });
@@ -96,6 +102,22 @@ export const memberName = (ledger, id) => {
   const member = ledger.members.find(row => row.id === id);
   return member ? member.alias + (member.active ? '' : ' (참여 해제)') : '동행자';
 };
+export function closureBlockers(ledger) {
+  const {settlement} = ledger;
+  if (ledger.role !== 'owner' || settlement.closure || settlement.canClose || !activeSnapshot(settlement, null)) return [];
+  const count = status => settlement.payments.filter(row => row.status === status).length;
+  const reported = count('reported'), voids = count('void_requested');
+  const stuck = settlement.final.balances.filter(row => row.netKrw !== 0)
+    .map(row => ledger.members.find(member => member.id === row.memberId)).filter(member => member && !canSettle(member))
+    .map(member => member.active
+      ? `${memberName(ledger, member.id)}: 조회 권한이라 정산할 수 없습니다. 역할을 편집자로 바꾸거나, 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`
+      : `${memberName(ledger, member.id)}: 참여 해제되어 정산할 수 없습니다. 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`);
+  return [
+    ...(reported ? [`받은 동행자의 확인을 기다리는 지급이 ${reported}건 있습니다.`] : []),
+    ...(voids ? [`상대방의 확인을 기다리는 지급 취소 요청이 ${voids}건 있습니다.`] : []),
+    ...stuck,
+  ];
+}
 export const itemName = (ledger, id) => {
   if (!id) return '미지정 공통 경비';
   const item = ledger.items.find(row => row.id === id);
@@ -159,10 +181,10 @@ export function draftCommand(scope, form, ledger) {
   if (!amountPattern.test(amount) || Number(amount) <= 0 || Number(amount) > 1_000_000) {
     return err('amount', `금액은 0 초과 1,000,000 이하로 입력해 주세요. ${fields.currency === 'KRW' ? '원화는 정수로 입력해 주세요.' : '소수 둘째 자리까지 입력할 수 있습니다.'}`);
   }
-  const active = id => ledger.members.some(member => member.id === id && member.active);
-  if (!active(fields.payerId) && fields.payerId !== original?.payerId) return err('payerId', '참여 중인 결제자를 선택해 주세요.');
+  const active = id => ledger.members.some(member => member.id === id && canSettle(member));
+  if (!active(fields.payerId) && fields.payerId !== original?.payerId) return err('payerId', '참여 중인 소유자나 편집자를 결제자로 선택해 주세요.');
   if (!fields.splitIds.length || fields.splitIds.length > 8 || fields.splitIds.some(id => !active(id) && !original?.splitIds.includes(id))) {
-    return err('splitIds', '참여 중인 분담자를 1명부터 8명까지 선택해 주세요.');
+    return err('splitIds', '참여 중인 소유자나 편집자를 분담자로 1명부터 8명까지 선택해 주세요.');
   }
   if (fields.itineraryId && fields.itineraryId !== original?.itineraryId && !ledger.items.some(item => item.id === fields.itineraryId && item.status === 'active')) {
     return err('itineraryId', '진행 중인 일정이나 미지정 공통 경비를 선택해 주세요.');

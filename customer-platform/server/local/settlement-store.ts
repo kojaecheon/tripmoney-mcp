@@ -28,6 +28,14 @@ function snapshotCanClose(snapshot: SettlementSnapshot, payments: PaymentDTO[], 
     !payments.some(payment => payment.status === 'reported' || payment.status === 'void_requested');
 }
 
+export function memberSettlementPending(s: TravelState, tripId: string, memberId: string): boolean {
+  const rows = s.ledgers.get(tripId), trip = s.trips.get(tripId);
+  if (!rows || !trip) return false;
+  if (rows.payments.some(p => (p.status === 'reported' || p.status === 'void_requested') &&
+      (p.fromMemberId === memberId || p.toMemberId === memberId))) return true;
+  return snapshotResult({s,trip,rows,memberId,at:''},null).balances.some(b => b.memberId === memberId && b.netKrw !== 0);
+}
+
 function passedDailyTime(trip: Trip, at: string, date: string, wallTime: string): boolean {
   try {
     const cutoff = occurredAt(date+'T'+trip.dailyTime,trip.timeZone);

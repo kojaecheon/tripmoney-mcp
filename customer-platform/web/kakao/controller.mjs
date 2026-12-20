@@ -29,7 +29,7 @@ export function createKakaoController({api,onUnauthorized=()=>{},now=()=>Date.no
    if(destroyed)return;
    const accountId=context.accountId??null,tripId=context.tripId??null;
    if(accountId!==state.accountId||tripId!==state.tripId){++epoch;state=fresh();}
-   publish({accountId,tripId,tripName:context.tripName??'',members:context.ledger?.tripId===tripId?context.ledger.members.filter(m=>m.active).map(m=>({alias:m.alias})):[]});
+   publish({accountId,tripId,tripName:context.tripName??'',members:context.ledger?.tripId===tripId?context.ledger.members.filter(m=>m.active&&m.role!=='viewer').map(m=>({alias:m.alias})):[]});
   },
   setPendingId(value){if(!destroyed&&!state.busy)publish({pendingId:typeof value==='string'?value.trim():'',error:''});},
   issuePair(){return run('pair',async(account,tripId)=>({pair:parseKakaoPair(await api.issueKakaoLivePair(tripId,account),now()),pendingId:'',notice:'카카오 개발봇에 연결 명령을 보내고, 봇이 돌려준 연결 요청 ID를 아래에 붙여넣어 주세요.'}));},

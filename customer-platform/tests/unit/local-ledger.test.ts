@@ -88,6 +88,12 @@ test('FX snapshots use explicit refresh or currency switch, and historical membe
   assert.equal((await f.get()).expenses[0]!.rateSource,'demo');
   await f.run({type:'expense.update',id,input:{...input,refreshRate:true}});
   assert.equal((await f.get()).expenses[0]!.amountKrw,5);
+  // Removal needs a settled balance, so the owner pays b their share before b leaves.
+  const owed = (await f.get()).expenses[0]!.shares.find(s=>s.memberId===f.ownerId)!.amountKrw;
+  const paid = (await f.run({type:'payment.report',toMemberId:b.memberId,amountKrw:owed})).value.targetId!;
+  const report = await f.get(b.actor);
+  await f.r.ledgerService.execute(b.actor,f.id,{type:'payment.confirm',id:paid,
+    expectedPaymentRevision:report.settlement.payments[0]!.revision},report.revision,uuid());
   await f.r.identityService.manageMember(f.owner,f.id,b.memberId,'editor',false,(await f.get()).revision,uuid());
   await rejected(f.run({type:'expense.create',input}),'validation');
   await f.run({type:'expense.update',id,input:{...input,currency:'KRW',amount:'9'}});

@@ -26,12 +26,12 @@ export function parseStructuredUtterance(value:unknown):StructuredRequest {
  return {kind:'expense',date:when[1]!,time:when[2]!,title:parts[1]!,amount:money[1]!,currency:money[2] as 'KRW'|'THB',payer:parts[3]!,split};
 }
 
-/** Resolve only current active member aliases from the authorized ledger DTO. */
+/** Resolve only active owner and editor aliases from the authorized ledger DTO. Viewers cannot settle. */
 export function structuredExpenseCommand(request:StructuredExpense,context:ChannelContext):ChannelCommand {
- const active=context.ledger.members.filter(member=>member.active);
+ const active=context.ledger.members.filter(member=>member.active&&member.role!=='viewer');
  function member(name:string) {
   const matches=active.filter(member=>member.alias===name);
-  if(matches.length!==1)throw new StructuredInputError('여행의 활성 멤버 이름을 정확히 입력해 주세요. 같은 이름이 여러 명이면 웹에서 이름을 구분한 뒤 다시 입력해 주세요.');
+  if(matches.length!==1)throw new StructuredInputError('여행의 소유자나 편집자 이름을 정확히 입력해 주세요. 조회 권한 멤버는 결제자나 분담자가 될 수 없습니다. 같은 이름이 여러 명이면 웹에서 이름을 구분한 뒤 다시 입력해 주세요.');
   return matches[0]!;
  }
  const payer=member(request.payer);

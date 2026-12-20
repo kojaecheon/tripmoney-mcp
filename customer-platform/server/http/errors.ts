@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { IdentityError } from '../../core/contracts.js';
+import { settlementPendingMessage } from '../identity/contracts.js';
 export class AccountChanged extends Error {}
 export class AcceptConflict extends IdentityError {
   constructor(readonly reason: 'alias_taken'|'member_limit') { super('conflict', '초대 수락 조건을 확인해 주세요.'); }
+}
+export class SettlementPendingConflict extends IdentityError {
+  readonly reason = 'settlement_pending';
+  constructor() { super('conflict', settlementPendingMessage); }
 }
 const errors = {
   account_changed: [412, '로그인한 계정이 변경되었습니다.'],
@@ -22,6 +27,7 @@ export function publicError(error: unknown) {
     'payerId', 'splitIds', 'rateMilli', 'source', 'refreshRate', 'ids', 'settlementLocked', 'toMemberId', 'amountKrw',
     'expectedPaymentRevision',
   ].includes(error.field ?? '') ? error.field : undefined;
-  const reason = error instanceof AcceptConflict && ['alias_taken','member_limit'].includes(error.reason) ? error.reason : undefined;
-  return { status, body: { error: { code, message, ...(reason ? { reason } : {}), ...(field ? { field } : {}) }, requestId: randomUUID() } };
+  const reason = error instanceof AcceptConflict && ['alias_taken','member_limit'].includes(error.reason) ? error.reason
+    : error instanceof SettlementPendingConflict ? error.reason : undefined;
+  return { status, body: { error: { code, message: reason === 'settlement_pending' ? settlementPendingMessage : message, ...(reason ? { reason } : {}), ...(field ? { field } : {}) }, requestId: randomUUID() } };
 }

@@ -70,7 +70,8 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
    return;
   }
   publish({error:info,status:''});
-  if(error instanceof ApiError && error.status===409) publish({conflict:{latestChecked:false,reason:info.reason},pendingKind:pending?.kind??null});
+  if(error instanceof ApiError && error.status===409 && info.reason==='settlement_pending') {pending=null;publish({pendingKind:null,conflict:null,confirmMemberId:null});}
+  else if(error instanceof ApiError && error.status===409) publish({conflict:{latestChecked:false,reason:info.reason},pendingKind:pending?.kind??null});
   if(error instanceof ApiError && error.status===410) {
    const received=['inspect','accept'].includes(context.scope);
    if(received){token=null;publish({invite:null,alias:'',inviteNotice:info.message});}

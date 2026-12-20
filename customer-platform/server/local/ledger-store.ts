@@ -117,7 +117,7 @@ function checkExpenseRefs(c: Context, e: ExpenseInput, old?: ExpenseDTO) {
   }
   const allowed = (id: string, retained: boolean) => {
     const member = c.s.members.get(id);
-    return member?.tripId === c.trip.id && (member.active || retained);
+    return member?.tripId === c.trip.id && (retained || (member.active && member.role !== 'viewer'));
   };
   if (!allowed(e.payerId,old?.payerId === e.payerId)) return invalid('payerId');
   if (e.splitIds.some(id=>!allowed(id,old?.splitIds.includes(id) ?? false))) return invalid('splitIds');

@@ -54,11 +54,17 @@ async function fixture(t: TestContext, initialTime = '2026-11-02T00:59:00Z') {
 test('daily settlement separates local day spend from cumulative expense shares', async t => {
   const f = await fixture(t), editor = await f.add('editor');
   const input = {...f.expense,splitIds:[editor.memberId,f.ownerId]};
-  await f.run({type:'expense.create',input});
-  await f.run({type:'expense.create',input:{...input,occurredLocal:nextDay+'T00:00',amount:'201'}});
+  const later = {...input,occurredLocal:nextDay+'T00:00',amount:'201'};
+  // Removal needs a settled balance: the editor first pays only their own costs, and the
+  // shared split is restored on the retained expenses after the editor leaves.
+  const own = {payerId:editor.memberId,splitIds:[editor.memberId]};
+  const first = (await f.run({type:'expense.create',input:{...input,...own}})).value.targetId!;
+  const second = (await f.run({type:'expense.create',input:{...later,...own}})).value.targetId!;
   const cancelled = (await f.run({type:'expense.create',input:{...input,amount:'20'}})).value.targetId!;
   await f.run({type:'expense.cancel',id:cancelled});
   await f.identityService.manageMember(f.owner,f.id,editor.memberId,'editor',false,(await f.get()).revision,randomUUID());
+  await f.run({type:'expense.update',id:first,input});
+  await f.run({type:'expense.update',id:second,input:later});
 
   const {settlement,expenses} = await f.get();
   assert.equal(expenses[0]?.occurredAt,'2026-11-01T05:59:00.000Z');

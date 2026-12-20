@@ -14,7 +14,7 @@ const messages = Object.freeze({
   invite_unavailable: '사용할 수 없는 초대입니다. 소유자에게 새 초대를 요청해 주세요.',
   network: '서버에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.',
 });
-const acceptReasons = Object.freeze({ alias_taken: '이 여행에서 이미 사용하는 별칭입니다. 다른 별칭을 입력해 주세요.', member_limit: '여행 정원 8명이 모두 참여 중입니다. 소유자에게 빈자리를 요청해 주세요.' });
+const acceptReasons = Object.freeze({ alias_taken: '이 여행에서 이미 사용하는 별칭입니다. 다른 별칭을 입력해 주세요.', member_limit: '여행 정원 8명이 모두 참여 중입니다. 소유자에게 빈자리를 요청해 주세요.', settlement_pending: '정산할 금액이나 확인을 기다리는 지급이 남은 동행자는 조회 권한으로 바꾸거나 참여 해제할 수 없습니다. 정산을 마친 뒤 다시 시도해 주세요.' });
 const statuses = { 412: 'account_changed', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 410: 'invite_unavailable', 422: 'validation', 429: 'rate_limited', 503: 'unavailable' };
 
 export class ApiError extends Error {
@@ -75,7 +75,8 @@ export function createApi(fetchFn = globalThis.fetch) {
     if (response.status !== 200) {
       const code = statuses[response.status];
       if (!code || !object(body) || !object(body.error) || body.error.code !== code || typeof body.requestId !== 'string') throw new ApiError(response.status, 'invalid_response');
-      throw new ApiError(response.status, code, code === 'validation' ? body.error.field : undefined, path === 'invites/accept' ? body.error.reason : undefined);
+      const scoped = path === 'invites/accept' ? body.error.reason !== 'settlement_pending' : /^trips\/[^/]+\/members\/[^/]+$/.test(path) && body.error.reason === 'settlement_pending';
+      throw new ApiError(response.status, code, code === 'validation' ? body.error.field : undefined, scoped ? body.error.reason : undefined);
     }
     if (path === 'auth/logout' || !object(body)) throw new ApiError(response.status, 'invalid_response');
     try { return parse(body); } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(response.status, 'invalid_response'); }

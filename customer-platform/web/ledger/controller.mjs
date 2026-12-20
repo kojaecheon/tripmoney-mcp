@@ -1,7 +1,7 @@
 import { ApiError, parsePlaceReference } from '../api.mjs';
 import {
   blankExpense, blankPayment, blankSchedule, dayItems, draftCommand, expenseFields, expenseLabels,
-  fxFields, fxLabels, fxName, itemName, memberName, paymentAction, scheduleFields, scheduleLabels,
+  fxFields, fxLabels, fxName, itemName, memberName, newExpense, paymentAction, scheduleFields, scheduleLabels,
   scopeOf, permitsSettlementAction, tripDates, validation,
 } from './forms.mjs';
 
@@ -47,8 +47,7 @@ function formFromLedger(scope, ledger, day, id) {
   const rows = scope === 'schedule' ? ledger.items : ledger.expenses;
   const row = rows.find(row => row.id === id && row.status === 'active');
   if (row) return makeForm(scope === 'schedule' ? scheduleFields(row) : expenseFields(row), id);
-  const member = ledger.members.find(row => row.isMe && row.active);
-  return makeForm(scope === 'schedule' ? blankSchedule(day) : blankExpense(day, member?.id));
+  return makeForm(scope === 'schedule' ? blankSchedule(day) : newExpense(ledger, day));
 }
 function conflictValue(key, value, ledger) {
   if (key === 'itineraryId') return itemName(ledger, value);

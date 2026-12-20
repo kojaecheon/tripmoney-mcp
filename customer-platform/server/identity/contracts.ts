@@ -1,5 +1,6 @@
 import type { Actor, Change, Invite, Member, Role, Trip, TripInput } from '../../core/contracts.js';
 export type TripSettings = Omit<TripInput, 'alias'>;
+export const settlementPendingMessage = '정산할 금액이나 확인을 기다리는 지급이 남은 동행자는 조회 권한으로 바꾸거나 참여 해제할 수 없습니다. 정산을 마친 뒤 다시 시도해 주세요.';
 export type TripDTO = TripSettings & { id: string; revision: number; status: 'active'; createdAt: string; ownerMemberId: string; role: Role; memberCount: number };
 export type MemberDTO = { id: string; tripId: string; alias: string; role: Role; active: boolean; isMe: boolean };
 export type InviteDTO = { id: string; role: 'editor' | 'viewer'; status: 'pending' | 'accepted' | 'revoked' | 'expired'; expiresAt: string };

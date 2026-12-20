@@ -1,5 +1,5 @@
 import {
-  button, changeLabel, dayLabel, element, expenseLabels, field, fxName, issueFor, itemName, memberName, reconcile,
+  button, changeLabel, dayLabel, element, expenseLabels, expenseMembers, field, fxName, issueFor, itemName, memberName, reconcile,
   renderField, renderOptions, tripDates, won, writeText, writesLocked,
 } from './forms.mjs';
 import {expenseIntakeMarkup, mountExpenseIntake} from './expense-intake.mjs';
@@ -125,7 +125,7 @@ export function mountExpenses(r, actions, helpers) {
     renderOptions(r['ledger-expense-itineraryId'], [{...unassigned, id: ''},
       ...items.filter(item => item.status === 'active' || [original?.itineraryId, draft.itineraryId].includes(item.id)).map(itemOption)], draft.itineraryId ?? '');
     renderOptions(r['ledger-expense-payerId'], [{id: '', label: '결제자 선택'},
-      ...members.filter(member => member.active || [original?.payerId, draft.payerId].includes(member.id)).map(memberOption)], draft.payerId);
+      ...expenseMembers(members, [original?.payerId, draft.payerId]).map(memberOption)], draft.payerId);
     writeText(r['ledger-expenses-unassigned'], `여행 전체 미지정 공통 경비 ${won(ledger?.summary.unassignedKrw ?? 0)}`);
     const matches = applyFilters(ledger?.expenses ?? [], filters);
     r['ledger-expenses-empty'].hidden = matches.length > 0;
@@ -156,7 +156,7 @@ export function mountExpenses(r, actions, helpers) {
     const group = r['ledger-expense-splitIds'];
     group.setAttribute('aria-invalid', String(Boolean(splitIssue)));
     group.disabled = writing;
-    const choices = members.filter(member => member.active || original?.splitIds.includes(member.id) || draft.splitIds.includes(member.id));
+    const choices = expenseMembers(members, [...original?.splitIds ?? [], ...draft.splitIds]);
     reconcile(r['ledger-split-options'], splits, choices, member => {
       const label = element(doc, 'label', 'ledger-check');
       const input = element(doc, 'input');
