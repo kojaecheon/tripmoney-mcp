@@ -165,6 +165,7 @@ h4 { margin: 0 0 8px; }
 .ledger-row { min-width: 0; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .ledger-differences { padding-left: 18px; list-style: disc; }
 .ledger-amount-line { margin: 4px 0; font-size: .88rem; font-weight: 600; }
+.ledger-place-link { display: inline-block; padding: 12px 0; text-underline-offset: 3px; }
 .ledger-splits { margin: 0; padding: 8px 10px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; }
 .ledger-splits[aria-invalid="true"] { border-color: var(--error); }
 .ledger-splits legend { padding: 0 4px; font-size: .875rem; font-weight: 600; }

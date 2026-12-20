@@ -18,6 +18,7 @@ export const actionLabels = {
   'settlement.finalize': '정산 확정', 'settlement.reopen': '정산 재개', 'settlement.close': '여행 정산 마무리',
   'payment.report': '지급 기록', 'payment.confirm': '받은 지급 확인',
   'payment.requestVoid': '지급 취소 요청', 'payment.confirmVoid': '지급 취소 확인',
+  'payment.withdrawVoid': '지급 취소 요청 철회',
   create: '여행 생성', update: '여행 설정 변경', manage: '동행자 변경',
   issue: '초대 발급', accept: '여행 참여', revoke: '초대 폐기',
 };
@@ -27,6 +28,12 @@ export const blankExpense = (date = '', me = '') => ({
   title: '', itineraryId: null, occurredLocal: date ? date + 'T12:00' : '', currency: 'KRW', amount: '',
   payerId: me, splitIds: me ? [me] : [], refreshRate: false,
 });
+export const canSettle = member => member.active && member.role !== 'viewer';
+export const expenseMembers = (members, retained = []) => members.filter(row => canSettle(row) || retained.includes(row.id));
+export function newExpense(ledger, day) {
+  const eligible = ledger.members.filter(canSettle);
+  return {...blankExpense(day, eligible.find(row => row.isMe)?.id), splitIds: eligible.map(row => row.id)};
+}
 export const fxFields = (fx = {source: 'demo', rateMilli: 38600}) => ({
   source: fx.source, rateMilli: String(fx.rateMilli / 1000),
 });
@@ -49,9 +56,13 @@ export function paymentAction(ledger, payment) {
   const me = activeMe(ledger);
   if (!payment || (me !== payment.fromMemberId && me !== payment.toMemberId)) return null;
   if (payment.status === 'reported') return me === payment.fromMemberId ? 'payment.requestVoid' : 'payment.confirm';
-  if (payment.status === 'confirmed') return 'payment.requestVoid';
-  if (payment.status === 'void_requested' && payment.voidRequestedByMemberId !== me) return 'payment.confirmVoid';
-  return null;
+  if (payment.status === 'confirmed') {
+    const other = me === payment.fromMemberId ? payment.toMemberId : payment.fromMemberId;
+    return ledger.members.some(row => row.id === other && row.active) ? 'payment.requestVoid' : null;
+  }
+  if (payment.status !== 'void_requested') return null;
+  if (payment.voidRequestedByMemberId !== me) return 'payment.confirmVoid';
+  return ledger.settlement?.canWithdrawVoid === false ? null : 'payment.withdrawVoid';
 }
 export const scheduleFields = row => ({
   date: row.date, startTime: row.startTime, endTime: row.endTime, title: row.title, place: row.place, budgetKrw: String(row.budgetKrw),
@@ -71,6 +82,21 @@ export function tripDates(ledger) {
   }
   return dates;
 }
+// Google Maps URLs need no API key. The memo leaves the browser only when the traveller opens the link.
+const MAPS_URL_LIMIT = 2048;
+export function placeMapLink(row) {
+  const place = typeof row?.place === 'string' ? row.place.trim() : '';
+  if (!place) return null;
+  const base = 'https://www.google.com/maps/search/?';
+  const search = new URLSearchParams({api: '1', query: place});
+  const ref = row.placeRef;
+  if (ref?.provider === 'google' && typeof ref.placeId === 'string' && ref.placeId) {
+    const exact = new URLSearchParams(search);
+    exact.set('query_place_id', ref.placeId);
+    if (base.length + exact.toString().length <= MAPS_URL_LIMIT) return base + exact;
+  }
+  return base.length + search.toString().length <= MAPS_URL_LIMIT ? base + search : null;
+}
 export const dayLabel = date => new Intl.DateTimeFormat('ko-KR', {dateStyle: 'full', timeZone: 'UTC'})
   .format(new Date(date + 'T00:00:00Z'));
 const seoulClock = new Intl.DateTimeFormat('ko-KR', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul'});
@@ -79,6 +105,23 @@ export const memberName = (ledger, id) => {
   const member = ledger.members.find(row => row.id === id);
   return member ? member.alias + (member.active ? '' : ' (참여 해제)') : '동행자';
 };
+export function closureBlockers(ledger) {
+  const {settlement} = ledger;
+  if (ledger.role !== 'owner' || settlement.closure || settlement.canClose || !activeSnapshot(settlement, null)) return [];
+  const count = status => settlement.payments.filter(row => row.status === status).length;
+  const reported = count('reported'), voids = count('void_requested');
+  const stuck = settlement.final.balances.filter(row => row.netKrw !== 0)
+    .map(row => ledger.members.find(member => member.id === row.memberId)).filter(member => member && !canSettle(member))
+    .map(member => member.active
+      ? `${memberName(ledger, member.id)}: 조회 권한이라 정산할 수 없습니다. 역할을 편집자로 바꾸거나, 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`
+      : `${memberName(ledger, member.id)}: 참여 해제되어 정산할 수 없습니다. 그 동행자가 초대를 다시 수락해 참여하거나, 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`);
+  return [
+    ...(reported ? [`받은 동행자의 확인을 기다리는 지급이 ${reported}건 있습니다.`] : []),
+    ...(voids ? [`상대방의 확인을 기다리는 지급 취소 요청이 ${voids}건 있습니다.` +
+      (settlement.canWithdrawVoid !== false ? ' 요청한 사람은 요청을 철회할 수 있습니다.' : '')] : []),
+    ...stuck,
+  ];
+}
 export const itemName = (ledger, id) => {
   if (!id) return '미지정 공통 경비';
   const item = ledger.items.find(row => row.id === id);
@@ -142,10 +185,10 @@ export function draftCommand(scope, form, ledger) {
   if (!amountPattern.test(amount) || Number(amount) <= 0 || Number(amount) > 1_000_000) {
     return err('amount', `금액은 0 초과 1,000,000 이하로 입력해 주세요. ${fields.currency === 'KRW' ? '원화는 정수로 입력해 주세요.' : '소수 둘째 자리까지 입력할 수 있습니다.'}`);
   }
-  const active = id => ledger.members.some(member => member.id === id && member.active);
-  if (!active(fields.payerId) && fields.payerId !== original?.payerId) return err('payerId', '참여 중인 결제자를 선택해 주세요.');
+  const active = id => ledger.members.some(member => member.id === id && canSettle(member));
+  if (!active(fields.payerId) && fields.payerId !== original?.payerId) return err('payerId', '참여 중인 소유자나 편집자를 결제자로 선택해 주세요.');
   if (!fields.splitIds.length || fields.splitIds.length > 8 || fields.splitIds.some(id => !active(id) && !original?.splitIds.includes(id))) {
-    return err('splitIds', '참여 중인 분담자를 1명부터 8명까지 선택해 주세요.');
+    return err('splitIds', '참여 중인 소유자나 편집자를 분담자로 1명부터 8명까지 선택해 주세요.');
   }
   if (fields.itineraryId && fields.itineraryId !== original?.itineraryId && !ledger.items.some(item => item.id === fields.itineraryId && item.status === 'active')) {
     return err('itineraryId', '진행 중인 일정이나 미지정 공통 경비를 선택해 주세요.');

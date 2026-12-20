@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient, QueryResult } from 'pg';
 import { IdentityError, type ErrorCode } from '../../core/contracts.js';
 import type { AuthStore, ChallengeInput, ChallengeLease, NewAuthSession, SessionLease, StoredAuthSession } from './store-contract.js';
+import { CLIENT_HOURLY_LIMIT, EMAIL_CLIENT_HOURLY_LIMIT, EMAIL_HOURLY_LIMIT, emailClientSubject } from './rate-limit.js';
 
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -178,6 +179,7 @@ export function createAuthStore(pool: Pick<Pool, 'connect'>): AuthStore {
       if (!input || typeof input !== 'object') fail('validation');
       hashInput(input.hash); hashInput(input.emailKey); hashInput(input.clientHash); text(input.emailCipher);
       await checkout(pool, connection => transaction(connection, async () => {
+        // The email lock also serializes the email_client bucket, which is a subset of that email.
         const keys = [lockKey('send:email', input.emailKey), lockKey('send:client', input.clientHash)]
           .sort((a, b) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
         for (const key of keys) await xactLock(connection, key);
@@ -185,16 +187,20 @@ export function createAuthStore(pool: Pick<Pool, 'connect'>): AuthStore {
           select n::text as "now", (date_trunc('hour',n at time zone 'UTC') at time zone 'UTC')::text as "windowStart" from t`)).rows);
         timestamp(clock.now); timestamp(clock.windowStart);
         const now = text(clock.now), windowStart = text(clock.windowStart);
+        // The (email, client) pair carries the spacing rule so other clients cannot exhaust it.
+        const pair = emailClientSubject(input.emailKey, input.clientHash);
         const limits = one((await query(connection, `select
+          coalesce(sum(hits) filter(where scope='email_client' and subject_hash=$5 and window_start=$4::timestamptz),0) as "pairHits",
           coalesce(sum(hits) filter(where scope='email' and subject_hash=$1 and window_start=$4::timestamptz),0) as "emailHits",
           coalesce(sum(hits) filter(where scope='client' and subject_hash=$2 and window_start=$4::timestamptz),0) as "clientHits",
-          coalesce(bool_or(scope='email' and subject_hash=$1 and last_at>$3::timestamptz-interval '60 seconds'),false) as "recentEmail"
+          coalesce(bool_or(scope='email_client' and subject_hash=$5 and last_at>$3::timestamptz-interval '60 seconds'),false) as "recentPair"
           from customer_auth.rate_buckets
-          where ((scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2))
+          where ((scope='email_client' and subject_hash=$5) or (scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2))
           and window_start between $4::timestamptz-interval '1 hour' and $4::timestamptz`,
-        [input.emailKey, input.clientHash, now, windowStart])).rows);
-        if (integer(limits.emailHits) >= 5 || integer(limits.clientHits) >= 20 || bool(limits.recentEmail)) fail('rate_limited');
-        for (const [scope, subject] of [['email', input.emailKey], ['client', input.clientHash]]) {
+        [input.emailKey, input.clientHash, now, windowStart, pair])).rows);
+        if (integer(limits.pairHits) >= EMAIL_CLIENT_HOURLY_LIMIT || integer(limits.emailHits) >= EMAIL_HOURLY_LIMIT
+          || integer(limits.clientHits) >= CLIENT_HOURLY_LIMIT || bool(limits.recentPair)) fail('rate_limited');
+        for (const [scope, subject] of [['email_client', pair], ['email', input.emailKey], ['client', input.clientHash]]) {
           await query(connection, `insert into customer_auth.rate_buckets(scope,subject_hash,window_start,hits,last_at)
             values($1,$2,$3::timestamptz,1,$4::timestamptz)
             on conflict(scope,subject_hash,window_start) do update
@@ -208,14 +214,10 @@ export function createAuthStore(pool: Pick<Pool, 'connect'>): AuthStore {
     async markChallengeReady(hash: string): Promise<void> {
       hashInput(hash);
       await checkout(pool, connection => transaction(connection, async () => {
-        const row = affected((await query(connection, 'select email_key as "emailKey" from customer_auth.challenges where hash=$1', [hash])).rows);
-        const emailKey = row.emailKey; hashInput(emailKey);
-        await xactLock(connection, lockKey('send:email', emailKey));
-        await query(connection, `update customer_auth.challenges set status='failed'
-          where email_key=$1 and hash<>$2 and status='ready'`, [emailKey, hash]);
+        // Other challenges for the same email stay valid: one client must not cancel another's code.
         affected((await query(connection, `update customer_auth.challenges set status='ready'
-          where hash=$1 and email_key=$2 and status='sending' and consumed_at is null and expires_at>clock_timestamp()
-          returning hash`, [hash, emailKey])).rows);
+          where hash=$1 and status='sending' and consumed_at is null and expires_at>clock_timestamp()
+          returning hash`, [hash])).rows);
       }));
     },
     async markChallengeFailed(hash: string): Promise<void> {

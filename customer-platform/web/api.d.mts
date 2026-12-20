@@ -21,7 +21,7 @@ export class ApiError extends Error {
   status: number;
   code: string;
   field?: string;
-  reason?: 'alias_taken'|'member_limit';
+  reason?: 'alias_taken'|'member_limit'|'settlement_pending';
   constructor(status: number, code: string, field?: string, reason?: string);
 }
 export function parseMe(body: unknown): { me: AuthMe };

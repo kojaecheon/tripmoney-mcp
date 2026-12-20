@@ -8,7 +8,7 @@ test('real AuthService local runtime supports expiry, resend, attempt budget, re
  let clock=Date.parse('2026-11-02T00:00:00Z');const runtime=createLocalRuntime({now:()=>clock});const auth=runtime.authService;try{
  const expired=await auth.requestCode('expired@example.invalid',client);clock+=600_000;await rejects(auth.verifyCode(expired.challengeToken,'123456'),'unauthenticated');
  const first=await auth.requestCode('traveler@example.invalid',client);await rejects(auth.requestCode('traveler@example.invalid',client),'rate_limited');
- clock+=60_000;const second=await auth.requestCode('traveler@example.invalid',client);await rejects(auth.verifyCode(first.challengeToken,'123456'),'unauthenticated');
+ clock+=60_000;const second=await auth.requestCode('traveler@example.invalid',client);assert.ok((await auth.verifyCode(first.challengeToken,'123456')).sessionToken);await rejects(auth.verifyCode(first.challengeToken,'123456'),'unauthenticated');
  for(let i=0;i<5;i++)await rejects(auth.verifyCode(second.challengeToken,'000000'),'unauthenticated');await rejects(auth.verifyCode(second.challengeToken,'123456'),'unauthenticated');
  clock+=60_000;const third=await auth.requestCode('traveler@example.invalid',client);const one=await auth.verifyCode(third.challengeToken,'123456');assert.equal(Date.parse(one.me.expiresAt)-clock,86400_000);await rejects(auth.verifyCode(third.challengeToken,'123456'),'unauthenticated');
  clock+=60_000;const fourth=await auth.requestCode('traveler@example.invalid',client);const two=await auth.verifyCode(fourth.challengeToken,'123456');assert.equal(one.me.userId,two.me.userId);

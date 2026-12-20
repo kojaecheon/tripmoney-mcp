@@ -310,12 +310,20 @@ test('invited editor shares the ledger revision and totals, and a viewer cannot 
     assert.ok(!response.raw.includes(privateValue));
   }
 
-  ok(await f.send(tripPath(trip.id) + '/members/' + guestMember.id,
-    { role: 'viewer', active: true, expectedRevision: 5, operationId: randomUUID() }, owner.jar, {}, 'PATCH'));
+  const demote = (expectedRevision: number) => f.send(tripPath(trip.id) + '/members/' + guestMember.id,
+    { role: 'viewer', active: true, expectedRevision, operationId: randomUUID() }, owner.jar, {}, 'PATCH');
+  const blocked = await demote(5);
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json<{ error: { reason: string } }>().error.reason, 'settlement_pending');
+  // The guest settles their 193 won share before the demotion that this test exercises.
+  const paymentId = ok<LedgerChange>(await f.send(commands,
+    envelope({ type: 'payment.report', toMemberId: ownerMember.id, amountKrw: 193 }, 5), guest.jar)).value.targetId!;
+  ok(await f.send(commands, envelope({ type: 'payment.confirm', id: paymentId, expectedPaymentRevision: 6 }, 6), owner.jar));
+  ok(await demote(7));
   assert.equal((await read(guest.jar)).role, 'viewer');
-  fixed(await f.send(commands, envelope(schedule, 6), guest.jar), 403, 'forbidden');
+  fixed(await f.send(commands, envelope(schedule, 8), guest.jar), 403, 'forbidden');
   fixed(await f.send(commands, createItem, guest.jar), 403, 'forbidden');
-  assert.equal((await read(owner.jar)).revision, 6);
+  assert.equal((await read(owner.jar)).revision, 8);
 });
 
 test('foreign itinerary, payer and split member references leave the ledger unchanged', async t => {

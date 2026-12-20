@@ -1,7 +1,7 @@
 import { focusAfterAction } from '../travel/view.mjs';
 import { mountSettlementShare } from './settlement-share.mjs';
 import {
-  actionLabels, activeSnapshot, button, dayLabel, element, field, issueFor, memberName, paymentAction, paymentLabels,
+  actionLabels, activeSnapshot, button, closureBlockers, dayLabel, element, field, issueFor, memberName, paymentAction, paymentLabels,
   paymentRecipients, reconcile, renderField, renderOptions, seoulTime, settlementAction, won, writeText, writesLocked,
 } from './forms.mjs';
 
@@ -11,6 +11,7 @@ function periodMarkup(kind, title, dateField = '') {
     <h5 id="${id}-title" tabindex="-1">${title}</h5>
     ${dateField}
     <p id="${id}-status" class="help"></p>
+    ${kind === 'final' ? `<ul id="${id}-blockers" class="ledger-list" hidden></ul>` : ''}
     ${kind === 'daily' ? '<p id="ledger-daily-settlement-day-spent" class="ledger-amount-line"></p>' : ''}
     <p id="${id}-spent" class="ledger-amount-line"></p>
     <h6>현재 잔액</h6>
@@ -83,13 +84,14 @@ const paymentStatus = {
 };
 function paymentButtonLabel(action, status) {
   if (action === 'payment.requestVoid') return status === 'reported' ? '확인 전 기록 철회' : '지급 취소 요청';
+  if (action === 'payment.withdrawVoid') return '취소 요청 철회';
   return actionLabels[action];
 }
 
 export function mountSettlement(r, actions, {on, focus, run}) {
   const doc = r['ledger-settlement'].ownerDocument;
   const balances = {daily: new Map(), final: new Map()}, transfers = {daily: new Map(), final: new Map()};
-  const snapshots = new Map(), pending = new Map(), history = new Map();
+  const snapshots = new Map(), pending = new Map(), history = new Map(), blockers = new Map();
   const paymentKeys = Object.keys(paymentLabels);
   const shares = Object.fromEntries(['daily', 'final'].map(kind => [kind, mountSettlementShare(doc, {
     container: r[`ledger-${kind}-settlement-share`], on, fallbackFocus: r[`ledger-${kind}-settlement-title`],
@@ -159,6 +161,11 @@ export function mountSettlement(r, actions, {on, focus, run}) {
       }
     }
     writeText(r[`${id}-status`], status);
+    if (kind === 'final') {
+      const rows = closureBlockers(ledger).map(text => ({id: text}));
+      r[`${id}-blockers`].hidden = !rows.length;
+      reconcile(r[`${id}-blockers`], blockers, rows, () => element(doc, 'li'), (li, row) => writeText(li, row.id));
+    }
     writeText(r[`${id}-spent`], `${kind === 'daily' ? '선택일까지 누적 실지출' : '그룹 전체 실지출'} ${won(result?.spentKrw ?? 0)}`);
     const trigger = r[`${id}-action`];
     trigger.hidden = !state.canSettle || !type;

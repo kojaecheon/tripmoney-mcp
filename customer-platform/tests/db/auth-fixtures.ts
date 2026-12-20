@@ -10,6 +10,7 @@ import { createAuthService } from '../../server/auth/service.js';
 import type { AuthStore, ChallengeInput } from '../../server/auth/store-contract.js';
 import type { VerifiedAuthProvider } from '../../server/auth/provider.js';
 import { seal } from '../../server/auth/crypto.js';
+import { emailClientSubject } from '../../server/auth/rate-limit.js';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export async function expectCode(work: Promise<unknown>, expected: string): Promise<void> {
@@ -107,11 +108,12 @@ export async function authFixture() {
     try {
       if (admin) {
         // Exactly three auth tables, restricted to this run's pre-registered hashes.
+        const pairs = [...emails].flatMap(email => [...clients].map(client => emailClientSubject(email, client)));
         for (const [query, values] of [
           ['delete from customer_auth.sessions where hash=any($1::text[])', [[...sessions]]],
           ['delete from customer_auth.challenges where hash=any($1::text[])', [[...challenges]]],
-          ["delete from customer_auth.rate_buckets where (scope='email' and subject_hash=any($1::text[])) or (scope='client' and subject_hash=any($2::text[]))",
-            [[...emails], [...clients]]],
+          ["delete from customer_auth.rate_buckets where (scope='email' and subject_hash=any($1::text[])) or (scope='client' and subject_hash=any($2::text[])) or (scope='email_client' and subject_hash=any($3::text[]))",
+            [[...emails], [...clients], pairs]],
         ] as const) {
           try { await sql(admin, query, [...values]); } catch { failure = true; }
         }
@@ -119,8 +121,9 @@ export async function authFixture() {
           (select count(*)::integer from customer_auth.sessions where hash=any($1::text[])) as sessions,
           (select count(*)::integer from customer_auth.challenges where hash=any($2::text[])) as challenges,
           (select count(*)::integer from customer_auth.rate_buckets where
-            (scope='email' and subject_hash=any($3::text[])) or (scope='client' and subject_hash=any($4::text[]))) as buckets`,
-        [[...sessions], [...challenges], [...emails], [...clients]])).rows[0];
+            (scope='email' and subject_hash=any($3::text[])) or (scope='client' and subject_hash=any($4::text[]))
+            or (scope='email_client' and subject_hash=any($5::text[]))) as buckets`,
+        [[...sessions], [...challenges], [...emails], [...clients], pairs])).rows[0];
         assert.equal(row?.sessions, 0); assert.equal(row?.challenges, 0); assert.equal(row?.buckets, 0);
       }
     } catch { failure = true; }
@@ -189,8 +192,9 @@ export async function authFixture() {
       [hash, s.userId, s.providerSessionId, cipher, state]);
       return { token, hash, actor: { userId: s.userId, sessionHash: hash }, cipher };
     }
-    async function bucket(scope: 'email' | 'client', subject: string, hits: number, previous = false, recent = false) {
-      manifest.register(scope, subject); (scope === 'email' ? emails : clients).add(subject);
+    // An email_client subject is derived from an email and client that input() already registered.
+    async function bucket(scope: 'email' | 'client' | 'email_client', subject: string, hits: number, previous = false, recent = false) {
+      if (scope !== 'email_client') { manifest.register(scope, subject); (scope === 'email' ? emails : clients).add(subject); }
       await sql(admin!, `insert into customer_auth.rate_buckets(scope,subject_hash,window_start,hits,last_at)
         select $1,$2,date_trunc('hour',n at time zone 'UTC') at time zone 'UTC'
           -case when $4 then interval '1 hour' else interval '0' end,$3,

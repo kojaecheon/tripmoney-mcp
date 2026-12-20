@@ -114,7 +114,8 @@ export function normalizeLedgerCommand(value: unknown): LedgerCommand {
           amountKrw < 1 || amountKrw > MAX_PAYMENT_KRW) return invalid('amountKrw');
       return {type,toMemberId:ledgerId(toMemberId,'toMemberId'),amountKrw};
     }
-    case 'payment.confirm': case 'payment.requestVoid': case 'payment.confirmVoid': {
+    case 'payment.confirm': case 'payment.requestVoid': case 'payment.confirmVoid':
+    case 'payment.withdrawVoid': {
       const {id,expectedPaymentRevision} = fields(value,['type','id','expectedPaymentRevision'],'command');
       if (typeof expectedPaymentRevision !== 'number' || !Number.isSafeInteger(expectedPaymentRevision) ||
           expectedPaymentRevision < 1) return invalid('expectedPaymentRevision');

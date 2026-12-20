@@ -1,7 +1,7 @@
 import { ApiError, parsePlaceReference } from '../api.mjs';
 import {
   blankExpense, blankPayment, blankSchedule, dayItems, draftCommand, expenseFields, expenseLabels,
-  fxFields, fxLabels, fxName, itemName, memberName, paymentAction, scheduleFields, scheduleLabels,
+  fxFields, fxLabels, fxName, itemName, memberName, newExpense, paymentAction, scheduleFields, scheduleLabels,
   scopeOf, permitsSettlementAction, tripDates, validation,
 } from './forms.mjs';
 
@@ -29,6 +29,8 @@ const safeError = (error, scope) => {
     settlementLocked: '소유자가 정산을 재개한 뒤 경비를 변경할 수 있습니다.',
     toMemberId: '받는 동행자를 다시 확인해 주세요.',
     amountKrw: '보낸 금액을 1원부터 1조 원까지 원 단위로 입력해 주세요.',
+    inactiveBalance: '참여 해제된 동행자의 정산 금액이 달라지는 변경입니다. 그 동행자가 초대를 다시 수락해 참여한 뒤 변경해 주세요.',
+    inactiveParty: '상대 동행자가 참여 해제되어 취소 요청을 확인할 수 없습니다. 그 동행자가 초대를 다시 수락해 참여한 뒤 요청해 주세요.',
   };
   if (safe.field === 'settlementLocked' && scope !== 'expense') {
     fieldMessages.settlementLocked = '소유자가 최종 정산을 재개한 뒤 변경할 수 있습니다.';
@@ -47,8 +49,7 @@ function formFromLedger(scope, ledger, day, id) {
   const rows = scope === 'schedule' ? ledger.items : ledger.expenses;
   const row = rows.find(row => row.id === id && row.status === 'active');
   if (row) return makeForm(scope === 'schedule' ? scheduleFields(row) : expenseFields(row), id);
-  const member = ledger.members.find(row => row.isMe && row.active);
-  return makeForm(scope === 'schedule' ? blankSchedule(day) : blankExpense(day, member?.id));
+  return makeForm(scope === 'schedule' ? blankSchedule(day) : newExpense(ledger, day));
 }
 function conflictValue(key, value, ledger) {
   if (key === 'itineraryId') return itemName(ledger, value);

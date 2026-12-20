@@ -129,13 +129,14 @@ test('app gates change requests on public config and refreshes through existing 
   const {readFile}=await import('node:fs/promises');
   const {pathToFileURL}=await import('node:url');
   const state={accountId:null as string|null,tripId:null as string|null,ledger:null as {revision:number}|null,day:''};
-  const authState={phase:'checking',me:null as {userId:string}|null,config:null as Record<string,unknown>|null};
+  const authState={phase:'checking',me:null as {userId:string;email?:string}|null,config:null as Record<string,unknown>|null};
   let authListen:(state:typeof authState)=>void=()=>{},ledgerListen:(value:typeof state)=>void=()=>{};
   let refreshes=0,rechecks=0,clearedCookies=0;
   const kakaoConfigs:unknown[]=[];
   const startup:string[]=[],callbackLoads:string[]=[];
   const inviteToken='test.10000000-0000-4000-8000-000000000003.'+'A'.repeat(43);
   const loginRequests:unknown[][]=[];
+  const inviteEmails:unknown[]=[],accountCalls:unknown[][]=[];
   const requests:{signal:AbortSignal;pending:ReturnType<typeof deferred<{tripId:string;revision:number}>>}[]=[];
   const travelRequests:unknown[][]=[];
   const events=new Map<string,()=>void>();
@@ -145,7 +146,7 @@ test('app gates change requests on public config and refreshes through existing 
   const navigator={onLine:true};
   const window={location:{pathname:'/',origin:'http://localhost'},addEventListener:(name:string,fn:()=>void)=>events.set(name,fn),removeEventListener:(name:string)=>events.delete(name)};
   const travel={state:{accountId:null as string|null,selectedTripId:null as string|null,busy:null},subscribe:()=>()=>{},
-    inviteForLogin:()=>inviteToken,setInviteToken(token:string|null){startup.push(token===inviteToken?'restore invite':'read empty link');},async setAccount(id:string|null){this.state.accountId=id;},async recheckAccount(){rechecks++;},destroy(){}};
+    inviteForLogin:(email?:string)=>{inviteEmails.push(email);return inviteToken;},setInviteToken(token:string|null){startup.push(token===inviteToken?'restore invite':'read empty link');},async setAccount(id:string|null,email?:string){accountCalls.push([id,email]);this.state.accountId=id;},async recheckAccount(){rechecks++;},destroy(){}};
   const ledger={state,subscribe(fn:typeof ledgerListen){ledgerListen=fn;fn(state);return()=>{};},setContext(){},async refresh(){refreshes++;},resume(){},destroy(){}};
   const fixture={startup,callbackLoads,inviteToken,accountId,callbackStatus:'idle',requestCode:(_email:string)=>{},api:{requestCode(...args:unknown[]){loginRequests.push(args);},waitForChanges(_id:string,_after:number,_account:string,signal:AbortSignal){const pending=deferred<{tripId:string;revision:number}>();requests.push({signal,pending});return pending.promise;},logout(){clearedCookies++;}},
     travel,ledger,queue:{request:(...args:unknown[])=>travelRequests.push(args),sync(){},destroy(){}},
@@ -199,8 +200,10 @@ test('app gates change requests on public config and refreshes through existing 
   authState.config={mode:'local-demo'};
   fixture.requestCode('friend@example.invalid');
   assert.deepEqual(loginRequests,[['friend@example.invalid',inviteToken],['friend@example.invalid']]);
-  authState.phase='authenticated';authState.me={userId:accountId};
+  assert.deepEqual(inviteEmails,['friend@example.invalid'],'the typed email decides whether a kept invite may accompany the login request');
+  authState.phase='authenticated';authState.me={userId:accountId,email:'friend@example.invalid'};
   authListen(authState);
+  assert.deepEqual(accountCalls.at(-1),[accountId,'friend@example.invalid'],'the signed-in email is bound to the account');
   assert.deepEqual(startup,['callback','api','restore invite']);
   events.get('pagehide')!();
   authState.me={userId:otherId};startup.length=0;

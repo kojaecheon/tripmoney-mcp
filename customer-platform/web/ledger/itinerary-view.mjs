@@ -1,5 +1,5 @@
 import {
-  balance, button, changeLabel, dayItems, dayLabel, element, field, issueFor, reconcile,
+  balance, button, changeLabel, dayItems, dayLabel, element, field, issueFor, placeMapLink, reconcile,
   renderField, renderOptions, scheduleLabels, tripDates, won, writeText, writesLocked,
 } from './forms.mjs';
 
@@ -12,6 +12,7 @@ export const itineraryMarkup = `
   </div>
   <p id="ledger-schedule-empty" class="help" hidden>이 날짜에 표시할 일정이 없습니다.</p>
   <ul id="ledger-schedule-list" class="ledger-list"></ul>
+  <p id="ledger-place-link-help" class="help" hidden>장소 링크를 직접 선택할 때만 장소 메모가 Google 지도로 전달됩니다.</p>
   <details id="ledger-cancelled-schedules" class="ledger-history" hidden>
     <summary>여행 전체의 취소된 일정</summary><ul id="ledger-schedule-cancelled-list" class="ledger-list"></ul>
   </details>
@@ -54,6 +55,13 @@ export function mountItinerary(r, actions, helpers) {
     li.change = element(doc, 'p', 'help');
     li.append(li.titleNode, li.meta, li.totals, li.change);
     if (active) {
+      li.mapLine = element(doc, 'p', 'help');
+      li.map = element(doc, 'a', 'ledger-place-link');
+      li.map.target = '_blank';
+      li.map.rel = 'noopener noreferrer';
+      li.map.setAttribute('aria-describedby', 'ledger-place-link-help');
+      li.mapLine.append(li.map);
+      li.insertBefore(li.mapLine, li.totals);
       const controls = element(doc, 'div', 'button-row');
       li.edit = button(doc, '수정', 'edit-schedule', () => {actions.editSchedule(row.id); focus('ledger-schedule-title');});
       li.expense = button(doc, '경비 등록', 'add-expense-for', () => {actions.addExpenseFor(row.id); focus('ledger-expense-title');});
@@ -74,6 +82,18 @@ export function mountItinerary(r, actions, helpers) {
     writeText(li.meta, [dayLabel(row.date), time, row.place, row.status === 'cancelled' ? '취소됨' : ''].filter(Boolean).join(' · '));
     writeText(li.totals, `그룹 전체 예산 ${won(row.budgetKrw)} · 실지출 ${won(totals?.spentKrw ?? 0)} · 차액 ${balance(totals?.remainingKrw ?? row.budgetKrw)}`);
     writeText(li.change, changeLabel(ledger, row));
+    if (li.map) {
+      const link = placeMapLink(row);
+      li.mapLine.hidden = !link;
+      if (!link) li.map.removeAttribute('href');
+      else if (li.mapHref !== link) li.map.href = link;
+      li.mapHref = link;
+      if (link) {
+        const verb = link.includes('&query_place_id=') ? '열기' : '검색';
+        writeText(li.map, `Google 지도에서 장소 ${verb} (새 창)`);
+        li.map.setAttribute('aria-label', `${row.title} 일정 장소를 Google 지도에서 ${verb} (새 창)`);
+      }
+    }
     if (!li.controls) return;
     li.controls.hidden = !state.canEdit;
     li.expense.hidden = !!ledger.settlement?.closure;
@@ -108,6 +128,7 @@ export function mountItinerary(r, actions, helpers) {
     const old = ledger?.items.filter(row => row.status === 'cancelled') ?? [];
     if (!ledger) r['ledger-cancelled-schedules'].open = false;
     r['ledger-schedule-empty'].hidden = active.length !== 0;
+    r['ledger-place-link-help'].hidden = !active.some(row => placeMapLink(row));
     r['ledger-cancelled-schedules'].hidden = old.length === 0;
     const total = ledger?.summary.byDate.find(row => row.date === state.day);
     writeText(r['ledger-day-spent'], `이 날짜의 그룹 전체 실지출 ${won(total?.spentKrw ?? 0)}`);

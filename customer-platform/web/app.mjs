@@ -40,7 +40,7 @@ const authApi = {
   requestCode(email) {
     const config = auth.state.config;
     if (config?.mode === 'customer' && config.authMethod === 'email-link') {
-      return api.requestCode(email, travel.inviteForLogin());
+      return api.requestCode(email, travel.inviteForLogin(email));
     }
     return api.requestCode(email);
   },
@@ -210,7 +210,7 @@ function connectAuth() {
       requestedTrip = readSharedTripFragment(window.location);
       showSharedTripNotice('');
       if (!next) void ledger.setContext(null, null);
-      void travel.setAccount(next);
+      void travel.setAccount(next, signedIn ? state.me.email : '');
       if (next) document.getElementById('travel-title')?.focus();
     }
   });

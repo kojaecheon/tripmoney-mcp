@@ -6,7 +6,7 @@ import type { AuthService } from '../auth/service.js';
 import type { IdentityService } from '../identity/contracts.js';
 import type { HttpConfig } from './config.js';
 import { cookieNames, readCookie } from './cookies.js';
-import { AccountChanged, AcceptConflict } from './errors.js';
+import { AccountChanged, AcceptConflict, SettlementPendingConflict } from './errors.js';
 import { readJsonBody } from './json-body.js';
 
 type Action = 'list' | 'create' | 'get' | 'update' | 'members' | 'manage' | 'invites' | 'issue' | 'link' | 'revoke' | 'inspect' | 'accept';
@@ -85,7 +85,12 @@ export async function handleIdentityRoute(req: IncomingMessage, route: IdentityR
     case 'members': return { members: await service.listMembers(actor, tripId) };
     case 'manage': {
       const input = await body(req, { role, active: boolean, ...operation });
-      return service.manageMember(actor, tripId, memberId, input.role, input.active, input.expectedRevision, input.operationId);
+      try { return await service.manageMember(actor, tripId, memberId, input.role, input.active, input.expectedRevision, input.operationId); }
+      catch (error) {
+        if (error instanceof IdentityError && error.code === 'conflict' && 'reason' in error &&
+          error.reason === 'settlement_pending') throw new SettlementPendingConflict();
+        throw error;
+      }
     }
     case 'invites': return { invites: await service.listInvites(actor, tripId) };
     case 'issue': {

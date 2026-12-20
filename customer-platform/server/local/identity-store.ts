@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { IdentityError, type Actor } from '../../core/contracts.js';
-import type { IdentityRepository, InviteProof, InviteView, StoredInvite, StoredMember, TripSnapshot } from '../identity/contracts.js';
+import { settlementPendingMessage, type IdentityRepository, type InviteProof, type InviteView, type StoredInvite, type StoredMember, type TripSnapshot } from '../identity/contracts.js';
 import { access, bump, createTravelState, expected, failure, membership, replay, tripMembers,
   type LocalTravelOptions, type LocalTravelState, type TravelState as State } from './travel-state.js';
 import { assertTravelSettings, buildLedgerRepository } from './ledger-store.js';
+import { memberSettlementPending } from './settlement-store.js';
 
 export type LocalIdentityCounts = { trips: number; members: number; invites: number; receipts: number; audits: number; rates: number };
 
@@ -58,6 +59,7 @@ export function buildIdentityRepository(shared: LocalTravelState, now: () => num
    expected(s, tripId, version); const member = s.members.get(memberId);
    if (!member || member.tripId !== tripId) throw failure('not_found');
    if (member.role === 'owner' || !member.active) throw failure('conflict');
+   if ((!active || (role === 'viewer' && member.role !== 'viewer')) && memberSettlementPending(s, tripId, memberId)) throw Object.assign(new IdentityError('conflict', settlementPendingMessage), { reason: 'settlement_pending' });
    member.role = role; member.active = active; bump(s, tripId); return save(s, actor, 'manage', op, tripId, member, member.id);
   }); },
   issue(actor, tripId, role, version, op, proof) { return write(actor, s => {

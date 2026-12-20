@@ -229,16 +229,19 @@ test('expiry while inspecting an invitation keeps it available for email login b
   return pendingInvite('부산 여행');
  }});
  await c.setInviteToken(inviteToken);
- await c.setAccount('a');
+ assert.equal(c.inviteForLogin('anyone@example.invalid'),inviteToken);
+ await c.setAccount('a','a@example.invalid');
  assert.equal(c.state.accountId,null);
- assert.equal(c.inviteForLogin(),inviteToken);
+ assert.equal(c.inviteForLogin(' A@Example.invalid '),inviteToken);
+ assert.equal(c.inviteForLogin('b@example.invalid'),null);
+ assert.equal(c.inviteForLogin(),null);
  assert.ok(!JSON.stringify(c.state).includes(inviteToken));
  denied=false;
- await c.setAccount('a');
+ await c.setAccount('a','a@example.invalid');
  assert.equal(c.state.invite?.state,'pending');
- assert.equal(c.inviteForLogin(),null);
+ assert.equal(c.inviteForLogin('a@example.invalid'),null);
  await c.setAccount(null);
- assert.equal(c.inviteForLogin(),null);
+ assert.equal(c.inviteForLogin('a@example.invalid'),null);
  c.destroy();
 });
 
@@ -246,9 +249,10 @@ test('the first authenticated trip-list request may expire before an invitation 
  const inviteToken='sensitive-test-invite';
  const c=ready({listTrips:async()=>{throw new ApiError(401,'unauthenticated');}});
  await c.setInviteToken(inviteToken);
- await c.setAccount('a');
+ await c.setAccount('a','a@example.invalid');
  assert.equal(c.state.accountId,null);
- assert.equal(c.inviteForLogin(),inviteToken);
+ assert.equal(c.inviteForLogin('a@example.invalid'),inviteToken);
+ assert.equal(c.inviteForLogin('b@example.invalid'),null);
  c.destroy();
 });
 
@@ -260,14 +264,78 @@ test('focus recheck retains a pending invite after expiry but discards it after 
   return {me:{userId:currentAccount,email:'a@example.invalid',expiresAt:'2026-11-09T00:00:00Z'}};
  }});
  await c.setInviteToken('sensitive-test-invite');
- await c.setAccount('a');
+ await c.setAccount('a','a@example.invalid');
  expired=true;
  await c.recheckAccount();
- assert.equal(c.inviteForLogin(),'sensitive-test-invite');
+ assert.equal(c.inviteForLogin('a@example.invalid'),'sensitive-test-invite');
  expired=false;
- await c.setAccount('a');
+ await c.setAccount('a','a@example.invalid');
  currentAccount='b';
  await c.recheckAccount();
- assert.equal(c.inviteForLogin(),null);
+ assert.equal(c.inviteForLogin('a@example.invalid'),null);
+ c.destroy();
+});
+
+// A shared browser must not hand one person's pending invitation to the next person who signs in.
+test('an invite kept across a session expiry is never released to a different account',async()=>{
+ let expired=false;
+ let currentAccount='a';
+ const inspections:string[]=[];
+ const accepts:string[]=[];
+ const c=ready({
+  me:async()=>{
+   if(expired)throw new ApiError(401,'unauthenticated');
+   return {me:{userId:currentAccount,email:`${currentAccount}@example.invalid`,expiresAt:'2026-11-09T00:00:00Z'}};
+  },
+  inspectInvite:async()=>{inspections.push(currentAccount);return pendingInvite('부산 여행');},
+  acceptInvite:async()=>{accepts.push(currentAccount);return change({trip,member});},
+ });
+ await c.setInviteToken('sensitive-test-invite');
+ await c.setAccount('a','a@example.invalid');
+ assert.equal(c.state.invite?.state,'pending');
+ expired=true;
+ await c.recheckAccount();
+ assert.equal(c.state.accountId,null);
+ assert.equal(c.state.inviteNotice,'로그인 정보가 만료되었습니다. 같은 계정으로 다시 로그인하면 받은 초대를 이어서 확인할 수 있습니다.');
+ expired=false;currentAccount='b';
+ await c.setAccount('b','b@example.invalid');
+ assert.equal(c.state.accountId,'b');
+ assert.equal(c.state.invite,null);
+ assert.equal(c.state.inviteNotice,'계정이 바뀌었습니다. 받은 초대 링크를 다시 열어 주세요.');
+ assert.deepEqual(inspections,['a']);
+ c.setAlias('다른 사람');
+ await c.acceptInvite();
+ assert.deepEqual(accepts,[]);
+ await c.setAccount(null);
+ assert.equal(c.inviteForLogin('a@example.invalid'),null);
+ assert.equal(c.inviteForLogin('b@example.invalid'),null);
+ c.destroy();
+});
+
+test('a second expiry keeps the invite with the same account and a newly opened link has no owner',async()=>{
+ let expired=false;
+ let currentAccount='a';
+ const inspections:string[]=[];
+ const c=ready({
+  me:async()=>{
+   if(expired)throw new ApiError(401,'unauthenticated');
+   return {me:{userId:currentAccount,email:`${currentAccount}@example.invalid`,expiresAt:'2026-11-09T00:00:00Z'}};
+  },
+  inspectInvite:async token=>{inspections.push(`${currentAccount}:${token}`);return pendingInvite('부산 여행');},
+ });
+ await c.setInviteToken('first-invite');
+ await c.setAccount('a','a@example.invalid');
+ expired=true;await c.recheckAccount();
+ expired=false;await c.setAccount('a','a@example.invalid');
+ assert.equal(c.state.invite?.state,'pending');
+ expired=true;await c.recheckAccount();
+ assert.equal(c.inviteForLogin('a@example.invalid'),'first-invite');
+ assert.equal(c.inviteForLogin('b@example.invalid'),null);
+ await c.setInviteToken('second-invite');
+ assert.equal(c.inviteForLogin('b@example.invalid'),'second-invite');
+ expired=false;currentAccount='b';
+ await c.setAccount('b','b@example.invalid');
+ assert.equal(c.state.invite?.state,'pending');
+ assert.deepEqual(inspections,['a:first-invite','a:first-invite','b:second-invite']);
  c.destroy();
 });

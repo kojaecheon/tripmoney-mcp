@@ -109,7 +109,7 @@ export function createKakaoService(options:KakaoServiceOptions) {
      }
      const context=await repository.context(sender);
      if(Date.parse(context.expiresAt)<=now()||!Number.isFinite(Date.parse(context.expiresAt)))fail('forbidden');
-     if(structured.kind==='context')return {status:200,body:reply(`연결한 여행: ${context.tripName}\n장부 버전: ${context.ledger.revision}\n활성 멤버: ${context.ledger.members.filter(member=>member.active).map(member=>member.alias).join(', ')}\n경비 내용을 검토한 뒤 저장할 수 있습니다.`)};
+     if(structured.kind==='context')return {status:200,body:reply(`연결한 여행: ${context.tripName}\n장부 버전: ${context.ledger.revision}\n결제·분담할 수 있는 멤버: ${context.ledger.members.filter(member=>member.active&&member.role!=='viewer').map(member=>member.alias).join(', ')}\n경비 내용을 검토한 뒤 저장할 수 있습니다.`)};
      const expense=structuredExpenseCommand(structured,context);
      const review=await repository.review(sender,expense,context.ledger.revision);
      if(Date.parse(review.expiresAt)<=now()||!Number.isFinite(Date.parse(review.expiresAt)))fail('forbidden');

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
 import { approvedDevelopmentProjectRef } from './config.js';
+import { emailClientSubject } from '../auth/rate-limit.js';
 
 export const authTestManifestPath = fileURLToPath(new URL('../../.auth-db-test-manifest.jsonl', import.meta.url));
 const kinds = ['challenge', 'session', 'email', 'client'] as const;
@@ -83,8 +84,9 @@ export async function recoverAuthTestManifest(path: string, connect: () => Promi
     for (const [table, condition, values] of [
       ['sessions', 'hash=any($1::text[])', [manifest.hashes.session]],
       ['challenges', 'hash=any($1::text[])', [manifest.hashes.challenge]],
-      ['rate_buckets', "(scope='email' and subject_hash=any($1::text[])) or (scope='client' and subject_hash=any($2::text[]))",
-        [manifest.hashes.email, manifest.hashes.client]],
+      ['rate_buckets', "(scope='email' and subject_hash=any($1::text[])) or (scope='client' and subject_hash=any($2::text[])) or (scope='email_client' and subject_hash=any($3::text[]))",
+        [manifest.hashes.email, manifest.hashes.client,
+          manifest.hashes.email.flatMap(email => manifest.hashes.client.map(client => emailClientSubject(email, client)))]],
     ] as const) {
       await db.query(`delete from customer_auth.${table} where ${condition}`, [...values]);
       const result = await db.query(`select count(*)::integer as n from customer_auth.${table} where ${condition}`, [...values]);

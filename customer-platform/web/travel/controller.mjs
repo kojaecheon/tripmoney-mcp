@@ -31,10 +31,13 @@ export function readSharedTripFragment(location) {
 function fresh() { return {accountId:null,trips:[],tripsLoaded:false,selectedTripId:null,trip:null,members:[],invites:[],canManage:false,writesBlocked:false,createOpen:false,createDraft:defaultTripDraft(),settingsDraft:{},invite:null,inviteNotice:'',alias:'',inviteRole:'editor',busy:null,error:null,status:'',conflict:null,pendingKind:null,confirmMemberId:null,shareOpen:false,shareStatus:''}; }
 export function createTravelController(api, {onUnauthorized = () => {}, makeOperationId = () => globalThis.crypto.randomUUID()} = {}) {
  let state=fresh(); let epoch=0; let destroyed=false; let token=null; let shareUrl=null; let pending=null; let retainedDraft=null; let settingsBase=null;
+ // An invite kept across a session expiry belongs to the account that was viewing it.
+ let retainedInvite=null; let accountEmail='';
+ const sameEmail=(a,b)=>{const x=typeof a==='string'?a.trim().toLowerCase():'';return Boolean(x)&&typeof b==='string'&&x===b.trim().toLowerCase();};
  const listeners=new Set();
  const publish = patch => { if(destroyed)return; state={...state,...patch}; for(const fn of listeners) fn(state); };
  const current = e => !destroyed && epoch===e;
- function reset({retain=false, notice='', inviteToken=null}={}) { const account=state.accountId; if(retain && account) retainedDraft={account,draft:{...state.createDraft}}; ++epoch;settingsBase=null;token=inviteToken;shareUrl=null;pending=null;state={...fresh(),inviteNotice:notice};publish({}); }
+ function reset({retain=false, notice='', inviteToken=null}={}) { const account=state.accountId; if(retain && account) retainedDraft={account,draft:{...state.createDraft}}; retainedInvite=inviteToken&&account?{account,email:accountEmail}:null; ++epoch;settingsBase=null;token=inviteToken;shareUrl=null;pending=null;state={...fresh(),inviteNotice:notice};publish({}); }
  async function detail(id, e, preserve=false) {
   return targeted({tripId:id}, async () => {
    const account=state.accountId;
@@ -56,18 +59,19 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
   if(thrown instanceof RequestFailure)context={...context,...thrown.context};
   const info=safeError(error,context.scope);
   if(error instanceof ApiError && error.status===412) {
-   retainedDraft=null;reset({notice:info.message});onUnauthorized();return;
+   retainedDraft=null;reset({notice:info.message});accountEmail='';onUnauthorized();return;
   }
   if(error instanceof ApiError && error.status===401) {
    const inviteToken = ['load','inspect','accept','checkAccount'].includes(context.scope) ? token : null;
-   const notice = inviteToken ? '로그인 정보가 만료되었습니다. 다시 로그인하면 받은 초대를 이어서 확인할 수 있습니다.'
+   const notice = inviteToken ? '로그인 정보가 만료되었습니다. 같은 계정으로 다시 로그인하면 받은 초대를 이어서 확인할 수 있습니다.'
      : '로그인 정보가 만료되었습니다. 다시 로그인한 뒤 받은 초대 링크를 다시 열어 주세요.';
-   reset({retain:true,notice,inviteToken});
+   reset({retain:true,notice,inviteToken});accountEmail='';
    onUnauthorized();
    return;
   }
   publish({error:info,status:''});
-  if(error instanceof ApiError && error.status===409) publish({conflict:{latestChecked:false,reason:info.reason},pendingKind:pending?.kind??null});
+  if(error instanceof ApiError && error.status===409 && info.reason==='settlement_pending') {pending=null;publish({pendingKind:null,conflict:null,confirmMemberId:null});}
+  else if(error instanceof ApiError && error.status===409) publish({conflict:{latestChecked:false,reason:info.reason},pendingKind:pending?.kind??null});
   if(error instanceof ApiError && error.status===410) {
    const received=['inspect','accept'].includes(context.scope);
    if(received){token=null;publish({invite:null,alias:'',inviteNotice:info.message});}
@@ -151,16 +155,17 @@ export function createTravelController(api, {onUnauthorized = () => {}, makeOper
  const c={
   get state(){return state;},
   subscribe(fn){if(destroyed)return()=>{};listeners.add(fn);fn(state);return()=>listeners.delete(fn);},
-  async setAccount(accountId){
+  async setAccount(accountId,email=''){
    if(destroyed||accountId===state.accountId)return false;
-   if(!accountId){reset({retain:true,notice:'받은 초대 링크는 로그인 후 다시 열어 주세요.'});return true;}
-   const initialToken=state.accountId?null:token;
-   const notice=state.accountId?'계정이 바뀌었습니다. 받은 초대 링크를 다시 열어 주세요.':state.inviteNotice;
+   if(!accountId){reset({retain:true,notice:'받은 초대 링크는 로그인 후 다시 열어 주세요.'});accountEmail='';return true;}
+   const changed=Boolean(state.accountId)||Boolean(retainedInvite&&retainedInvite.account!==accountId);
+   const initialToken=changed?null:token;
+   const notice=changed?'계정이 바뀌었습니다. 받은 초대 링크를 다시 열어 주세요.':state.inviteNotice;
    const restore=retainedDraft?.account===accountId?retainedDraft.draft:null;
-   reset();token=initialToken;retainedDraft=null;publish({accountId,createDraft:restore??defaultTripDraft(),inviteNotice:notice});
+   reset();token=initialToken;retainedDraft=null;accountEmail=typeof email==='string'?email:'';publish({accountId,createDraft:restore??defaultTripDraft(),inviteNotice:notice});
    return run('load',async e=>{await list(e);if(current(e))await inspect(e);});
   },
-  inviteForLogin(){return state.accountId === null ? token : null;},
+  inviteForLogin(email){return state.accountId === null && (!retainedInvite || sameEmail(retainedInvite.email,email)) ? token : null;},
   setInviteToken(value){
    if(destroyed)return Promise.resolve(false);
    // A second invitation starts a new page lifecycle. In-flight results can never own the new link.

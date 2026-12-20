@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import type { TripInput } from '../../core/contracts.js';
 import type { ExpenseInput, LedgerCommand } from '../../core/ledger/contracts.js';
 import { decodeTravelState, encodeTravelState } from '../../server/db/travel-state-codec.js';
-import { createLocalRuntime } from '../../server/local/runtime.js';
+import { createAuthService } from '../../server/auth/service.js';
+import { createIdentityService } from '../../server/identity/service.js';
+import { createLedgerService } from '../../server/ledger/service.js';
+import { createLocalAuthProvider } from '../../server/local/auth-provider.js';
+import { createLocalAuthStore } from '../../server/local/auth-store.js';
+import { buildIdentityRepository } from '../../server/local/identity-store.js';
+import { buildLedgerRepository } from '../../server/local/ledger-store.js';
+import { createTravelState } from '../../server/local/travel-state.js';
 
 const day = '2026-11-01';
 const nextDay = '2026-11-02';
@@ -14,9 +21,16 @@ const client = '5'.repeat(64);
 async function fixture(t: TestContext, initialTime = '2026-11-02T00:59:00Z') {
   let now = Date.parse(initialTime);
   const setClock = (instant: string) => { now = Date.parse(instant); };
-  const runtime = createLocalRuntime({now: () => now});
-  t.after(() => runtime.close());
-  const {authService, identityService, ledgerService} = runtime;
+  const clock = () => now;
+  const store = createLocalAuthStore({now:clock}), provider = createLocalAuthProvider({now:clock});
+  const authService = createAuthService({store,provider,kid:'local',keys:{local:randomBytes(32)},rateKey:randomBytes(32)});
+  // The shared state lets a test seed a departed member exactly as trips saved before the removal guard hold them.
+  const shared = createTravelState({assertActor:actor => store.assertActor(actor),now:clock});
+  const {repository} = buildIdentityRepository(shared,clock);
+  t.after(() => { repository.close(); store.close(); provider.close(); });
+  const identityService = createIdentityService({repository,inviteKeys:{local:randomBytes(32)},activeKid:'local',
+    publicOrigin:'http://127.0.0.1:8125'});
+  const ledgerService = createLedgerService({repository:buildLedgerRepository(shared)});
   async function login(name: string) {
     const {challengeToken} = await authService.requestCode(name+'@example.invalid',client);
     const {sessionToken} = await authService.verifyCode(challengeToken,'123456');
@@ -48,17 +62,25 @@ async function fixture(t: TestContext, initialTime = '2026-11-02T00:59:00Z') {
   const {alias,...settings} = trip;
   const update = async (patch: Partial<typeof settings>) =>
     identityService.updateTrip(owner,id,{...settings,...patch},(await get()).revision,randomUUID());
-  return {identityService,ledgerService,id,owner,ownerId,get,run,changePayment,add,expense,update,setClock};
+  const deactivate = (memberId: string) => shared.write(owner,s => { s.members.get(memberId)!.active = false; });
+  return {identityService,ledgerService,id,owner,ownerId,get,run,changePayment,add,expense,update,setClock,deactivate};
 }
 
 test('daily settlement separates local day spend from cumulative expense shares', async t => {
   const f = await fixture(t), editor = await f.add('editor');
   const input = {...f.expense,splitIds:[editor.memberId,f.ownerId]};
+  const later = {...input,occurredLocal:nextDay+'T00:00',amount:'201'};
   await f.run({type:'expense.create',input});
-  await f.run({type:'expense.create',input:{...input,occurredLocal:nextDay+'T00:00',amount:'201'}});
+  const second = (await f.run({type:'expense.create',input:later})).value.targetId!;
   const cancelled = (await f.run({type:'expense.create',input:{...input,amount:'20'}})).value.targetId!;
   await f.run({type:'expense.cancel',id:cancelled});
-  await f.identityService.manageMember(f.owner,f.id,editor.memberId,'editor',false,(await f.get()).revision,randomUUID());
+  // An unsettled member can no longer be removed, and a departed member's balance can no longer be
+  // reopened by an edit, so the departed member with an open balance is seeded as older trips hold it.
+  await assert.rejects(f.identityService.manageMember(f.owner,f.id,editor.memberId,'editor',false,(await f.get()).revision,
+    randomUUID()),{code:'conflict',reason:'settlement_pending'});
+  await f.deactivate(editor.memberId);
+  await assert.rejects(f.run({type:'expense.update',id:second,input:{...later,amount:'301'}}),
+    {code:'validation',field:'inactiveBalance'});
 
   const {settlement,expenses} = await f.get();
   assert.equal(expenses[0]?.occurredAt,'2026-11-01T05:59:00.000Z');
