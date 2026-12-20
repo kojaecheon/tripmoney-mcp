@@ -25,7 +25,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'; this.status = status; this.code = Object.hasOwn(messages, code) ? code : 'invalid_response';
     this.field = ['email','code','name','destination','startDate','endDate','timeZone','budgetKrw','alias','settlementMode','dailyTime','role','trip','expectedRevision','operationId',
       'title','date','startTime','endTime','place','amount','currency','occurredLocal','itineraryId','payerId','splitIds','refreshRate','rateMilli','source','ids',
-      'settlementLocked','toMemberId','amountKrw'].includes(field) ? field : undefined;
+      'settlementLocked','toMemberId','amountKrw','inactiveBalance','inactiveParty'].includes(field) ? field : undefined;
   }
 }
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);

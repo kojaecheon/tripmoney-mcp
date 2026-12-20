@@ -56,7 +56,10 @@ export function paymentAction(ledger, payment) {
   const me = activeMe(ledger);
   if (!payment || (me !== payment.fromMemberId && me !== payment.toMemberId)) return null;
   if (payment.status === 'reported') return me === payment.fromMemberId ? 'payment.requestVoid' : 'payment.confirm';
-  if (payment.status === 'confirmed') return 'payment.requestVoid';
+  if (payment.status === 'confirmed') {
+    const other = me === payment.fromMemberId ? payment.toMemberId : payment.fromMemberId;
+    return ledger.members.some(row => row.id === other && row.active) ? 'payment.requestVoid' : null;
+  }
   if (payment.status !== 'void_requested') return null;
   if (payment.voidRequestedByMemberId !== me) return 'payment.confirmVoid';
   return ledger.settlement?.canWithdrawVoid === false ? null : 'payment.withdrawVoid';
@@ -111,10 +114,11 @@ export function closureBlockers(ledger) {
     .map(row => ledger.members.find(member => member.id === row.memberId)).filter(member => member && !canSettle(member))
     .map(member => member.active
       ? `${memberName(ledger, member.id)}: 조회 권한이라 정산할 수 없습니다. 역할을 편집자로 바꾸거나, 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`
-      : `${memberName(ledger, member.id)}: 참여 해제되어 정산할 수 없습니다. 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`);
+      : `${memberName(ledger, member.id)}: 참여 해제되어 정산할 수 없습니다. 그 동행자가 초대를 다시 수락해 참여하거나, 정산을 재개한 뒤 해당 경비의 결제자와 분담자를 고쳐 주세요.`);
   return [
     ...(reported ? [`받은 동행자의 확인을 기다리는 지급이 ${reported}건 있습니다.`] : []),
-    ...(voids ? [`상대방의 확인을 기다리는 지급 취소 요청이 ${voids}건 있습니다.`] : []),
+    ...(voids ? [`상대방의 확인을 기다리는 지급 취소 요청이 ${voids}건 있습니다.` +
+      (settlement.canWithdrawVoid !== false ? ' 요청한 사람은 요청을 철회할 수 있습니다.' : '')] : []),
     ...stuck,
   ];
 }

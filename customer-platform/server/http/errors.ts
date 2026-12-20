@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { IdentityError } from '../../core/contracts.js';
 import { settlementPendingMessage } from '../identity/contracts.js';
+import { ledgerReasonMessages } from '../ledger/contracts.js';
 export class AccountChanged extends Error {}
 export class AcceptConflict extends IdentityError {
   constructor(readonly reason: 'alias_taken'|'member_limit') { super('conflict', '초대 수락 조건을 확인해 주세요.'); }
@@ -25,9 +26,11 @@ export function publicError(error: unknown) {
     'alias', 'settlementMode', 'dailyTime', 'operationId', 'expectedRevision', 'tripId', 'memberId', 'inviteId', 'role', 'active', 'token',
     'title', 'date', 'startTime', 'endTime', 'place', 'amount', 'currency', 'occurredLocal', 'itineraryId',
     'payerId', 'splitIds', 'rateMilli', 'source', 'refreshRate', 'ids', 'settlementLocked', 'toMemberId', 'amountKrw',
-    'expectedPaymentRevision',
+    'expectedPaymentRevision', 'inactiveBalance', 'inactiveParty',
   ].includes(error.field ?? '') ? error.field : undefined;
   const reason = error instanceof AcceptConflict && ['alias_taken','member_limit'].includes(error.reason) ? error.reason
     : error instanceof SettlementPendingConflict ? error.reason : undefined;
-  return { status, body: { error: { code, message: reason === 'settlement_pending' ? settlementPendingMessage : message, ...(reason ? { reason } : {}), ...(field ? { field } : {}) }, requestId: randomUUID() } };
+  const fixed = reason === 'settlement_pending' ? settlementPendingMessage
+    : field && Object.hasOwn(ledgerReasonMessages, field) ? ledgerReasonMessages[field as keyof typeof ledgerReasonMessages] : message;
+  return { status, body: { error: { code, message: fixed, ...(reason ? { reason } : {}), ...(field ? { field } : {}) }, requestId: randomUUID() } };
 }

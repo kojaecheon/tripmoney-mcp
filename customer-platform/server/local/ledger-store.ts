@@ -7,7 +7,7 @@ import { addExpenseBalance, emptyBalances } from '../../core/ledger/settlement.j
 import { occurredAt } from '../../core/ledger/time.js';
 import type { TripSettings } from '../identity/contracts.js';
 import type { LedgerRepository } from '../ledger/contracts.js';
-import { assertExpenseUnlocked, assertSettlementOpen, viewSettlement, writePayment, writeSnapshot } from './settlement-store.js';
+import { assertExpenseUnlocked, assertSettlementOpen, keepInactiveBalances, viewSettlement, writePayment, writeSnapshot } from './settlement-store.js';
 import { access, bump, expected, failure, replay, tripMembers,
   type LedgerRows, type LocalTravelState, type TravelState } from './travel-state.js';
 
@@ -164,14 +164,14 @@ function apply(c: Context, cmd: LedgerCommand): string | null {
       return item.id;
     }
     case 'schedule.reorder': reorder(c,cmd.date,cmd.ids); return null;
-    case 'expense.create': return writeExpense(c,cmd.input);
-    case 'expense.update': return writeExpense(c,cmd.input,cmd.id);
-    case 'expense.cancel': {
+    case 'expense.create': return keepInactiveBalances(c,() => writeExpense(c,cmd.input));
+    case 'expense.update': return keepInactiveBalances(c,() => writeExpense(c,cmd.input,cmd.id));
+    case 'expense.cancel': return keepInactiveBalances(c,() => {
       const e = existing(c.rows.expenses,cmd.id);
       assertExpenseUnlocked(c.rows,e.localDate);
       Object.assign(e,{status:'cancelled'},meta(c));
       return e.id;
-    }
+    });
     case 'fx.update':
       assertSettlementOpen(c.rows);
       c.rows.fx = {rateMilli:cmd.rateMilli,source:cmd.source};

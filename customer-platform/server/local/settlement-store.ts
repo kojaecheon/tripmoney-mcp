@@ -5,6 +5,7 @@ import type { LedgerCommand, LedgerSummary, PaymentDTO, SettlementDTO, Settlemen
 import { invalid, safeSum } from '../../core/ledger/money.js';
 import { addExpenseBalance, calculateSettlement, emptyBalances } from '../../core/ledger/settlement.js';
 import { occurredAt, tripClock } from '../../core/ledger/time.js';
+import { ledgerReason } from '../ledger/contracts.js';
 import { failure, tripMembers, type LedgerRows, type TravelState } from './travel-state.js';
 
 type Context = {s: TravelState; trip: Trip; rows: LedgerRows; memberId: string; at: string};
@@ -34,6 +35,20 @@ export function memberSettlementPending(s: TravelState, tripId: string, memberId
   if (rows.payments.some(p => (p.status === 'reported' || p.status === 'void_requested') &&
       (p.fromMemberId === memberId || p.toMemberId === memberId))) return true;
   return snapshotResult({s,trip,rows,memberId,at:''},null).balances.some(b => b.memberId === memberId && b.netKrw !== 0);
+}
+
+function inactiveBalances(context: Context): Map<string,number> {
+  const inactive = new Set(tripMembers(context.s,context.trip.id).filter(m => !m.active).map(m => m.id));
+  return new Map(snapshotResult(context,null).balances.filter(b => inactive.has(b.memberId)).map(b => [b.memberId,b.netKrw]));
+}
+
+// A departed member cannot pay, receive or be re-added, so an expense change may only keep or clear their balance.
+export function keepInactiveBalances<T>(context: Context, change: () => T): T {
+  const before = inactiveBalances(context), result = change();
+  for (const [memberId,netKrw] of inactiveBalances(context)) {
+    if (netKrw !== 0 && netKrw !== before.get(memberId)) return ledgerReason('inactiveBalance');
+  }
+  return result;
 }
 
 function passedDailyTime(trip: Trip, at: string, date: string, wallTime: string): boolean {
@@ -154,6 +169,9 @@ export function writePayment({s,trip,rows,memberId,at}: Context, cmd: PaymentCom
         break;
       }
       if (payment.status !== 'confirmed') throw failure('conflict');
+      if (!s.members.get(payment.fromMemberId === memberId ? payment.toMemberId : payment.fromMemberId)?.active) {
+        return ledgerReason('inactiveParty');
+      }
       payment.status = 'void_requested';
       payment.voidRequestedByMemberId = memberId;
       payment.voidRequestedAt = at;

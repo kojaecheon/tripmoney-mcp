@@ -96,12 +96,16 @@ test('FX snapshots use explicit refresh or currency switch, and historical membe
     expectedPaymentRevision:report.settlement.payments[0]!.revision},report.revision,uuid());
   await f.r.identityService.manageMember(f.owner,f.id,b.memberId,'editor',false,(await f.get()).revision,uuid());
   await rejected(f.run({type:'expense.create',input}),'validation');
-  await f.run({type:'expense.update',id,input:{...input,currency:'KRW',amount:'9'}});
+  // The departed payer is retained, but only a change that keeps their settled balance may be saved.
+  await assert.rejects(f.run({type:'expense.update',id,input:{...input,currency:'KRW',amount:'9'}}),
+    {code:'validation',field:'inactiveBalance'});
+  await f.run({type:'expense.update',id,input:{...input,currency:'KRW',amount:'5'}});
   const ledger = await f.get(), logged = ledger.expenses[0]!;
   assert.equal(logged.rateSource,'unit');
-  assert.equal(logged.amountKrw,9);
-  assert.deepEqual(logged.shares.map(s=>s.amountKrw),[5,4]);
-  assert.equal(ledger.summary.byMember.find(m=>m.memberId===b.memberId)?.paidKrw,9);
+  assert.equal(logged.amountKrw,5);
+  assert.deepEqual(logged.shares.map(s=>s.amountKrw),[3,2]);
+  assert.equal(ledger.summary.byMember.find(m=>m.memberId===b.memberId)?.paidKrw,5);
+  assert.equal(ledger.settlement.final.balances.find(m=>m.memberId===b.memberId)?.netKrw,0);
   assert.equal(ledger.summary.byMember.reduce((n,m)=>n+m.netKrw,0),0);
   assert.doesNotMatch(JSON.stringify(ledger),/userId|sessionHash|ownerUserId|operationId|tokenHash|email/);
 });

@@ -156,10 +156,10 @@ test('an owner sees what keeps the trip from closing; others and closable trips 
   const owner = await render(ledger);
   assert.equal(owner.hidden, false);
   assert.deepEqual(owner.lines.slice(0, 2), ['받은 동행자의 확인을 기다리는 지급이 2건 있습니다.',
-    '상대방의 확인을 기다리는 지급 취소 요청이 1건 있습니다.']);
+    '상대방의 확인을 기다리는 지급 취소 요청이 1건 있습니다. 요청한 사람은 요청을 철회할 수 있습니다.']);
   assert.equal(owner.lines.length, 4);
   assert.match(owner.lines[2]!, /^보미: 조회 권한이라 정산할 수 없습니다\. .*편집자로 바꾸거나, .*결제자와 분담자를 고쳐 주세요\.$/);
-  assert.match(owner.lines[3]!, /^민준 \(참여 해제\): 참여 해제되어 정산할 수 없습니다\. .*결제자와 분담자를 고쳐 주세요\.$/);
+  assert.match(owner.lines[3]!, /^민준 \(참여 해제\): 참여 해제되어 정산할 수 없습니다\. 그 동행자가 초대를 다시 수락해 참여하거나, .*결제자와 분담자를 고쳐 주세요\.$/);
   assert.ok(!owner.lines.some(line => line.includes('현우') || line.includes('지수')));
   for (const value of [
     {...ledger, role: 'editor' as const},
