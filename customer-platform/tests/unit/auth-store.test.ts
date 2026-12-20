@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { IdentityError } from '../../core/contracts.js';
 import { createAuthStore } from '../../server/auth/store.js';
 import type { ChallengeLease, SessionLease } from '../../server/auth/store-contract.js';
+import { emailClientSubject } from '../../server/auth/rate-limit.js';
 const hash='a'.repeat(64), emailKey='b'.repeat(64), clientHash='c'.repeat(64);
 const uid='11111111-1111-4111-8111-111111111111', pid='22222222-2222-4222-8222-222222222222';
 const fresh={hash,userId:uid,providerSessionId:pid,tokensCipher:'synthetic.cipher'};
@@ -17,7 +18,7 @@ function fixture(answer:(c:Call)=>unknown[]|undefined=()=>undefined){
   let rows:unknown[]=[];
   if(/pg_advisory_unlock/.test(sql))rows=[{unlocked:true}];
   else if(/as "now"/.test(sql))rows=[{now:'2026-10-30T00:00:00.000Z',windowStart:'2026-10-30T00:00:00.000Z'}];
-  else if(/as "emailHits"/.test(sql))rows=[{emailHits:'0',clientHits:'0',recentEmail:false}];
+  else if(/as "emailHits"/.test(sql))rows=[{pairHits:'0',emailHits:'0',clientHits:'0',recentPair:false}];
   else if(/select email_key/.test(sql))rows=[{emailKey}];
   else if(/returning email_cipher/.test(sql))rows=[{emailCipher:'synthetic.email'}];
   else if(/returning expires_at/.test(sql))rows=[{expiresAt:stored.expiresAt}];
@@ -38,22 +39,22 @@ test('reservation locks sorted identifiers before DB clock and atomically counts
  const keys=locks.map(c=>BigInt(String(c.values[0])));assert.deepEqual(keys,[...keys].sort((a,b)=>a<b?-1:1));
  assert.ok(f.calls.indexOf(locks[1]!)<f.calls.findIndex(c=>/as "now"/.test(c.sql)));
  const limits=f.calls.find(c=>/as "emailHits"/.test(c.sql))!;assert.match(limits.sql,/interval '1 hour'/);assert.match(limits.sql,/interval '60 seconds'/);
- for(const key of[emailKey,clientHash])assert.ok(f.calls.some(c=>/insert into customer_auth.rate_buckets/.test(c.sql)&&c.values.includes(key)));
+ for(const key of[emailKey,clientHash,emailClientSubject(emailKey,clientHash)])assert.ok(f.calls.some(c=>/insert into customer_auth.rate_buckets/.test(c.sql)&&c.values.includes(key)));
  assert.ok(f.calls.some(c=>/insert into customer_auth.challenges/.test(c.sql)&&c.values.includes(hash)&&/600 seconds/.test(c.sql)));
  assert.deepEqual(commands(f.calls),['begin','commit']);assert.equal(f.connects,1);assert.deepEqual(f.released,[undefined]);
- for(const v of[hash,emailKey,clientHash,'synthetic.email'])assert.ok(f.calls.every(c=>!c.sql.includes(v)));
+ for(const v of[hash,emailKey,clientHash,emailClientSubject(emailKey,clientHash),'synthetic.email'])assert.ok(f.calls.every(c=>!c.sql.includes(v)));
  for(const setting of['statement_timeout','lock_timeout','idle_in_transaction_session_timeout'])assert.ok(f.calls.some(c=>c.sql.includes(setting)));
 });
-for(const limits of[{emailHits:'5',clientHits:'0',recentEmail:false},{emailHits:'0',clientHits:'20',recentEmail:false},{emailHits:'0',clientHits:'0',recentEmail:true}])test(`rate limited ${JSON.stringify(limits)}`,async()=>{
+for(const limits of[{pairHits:'5',emailHits:'0',clientHits:'0',recentPair:false},{pairHits:'0',emailHits:'15',clientHits:'0',recentPair:false},{pairHits:'0',emailHits:'0',clientHits:'20',recentPair:false},{pairHits:'0',emailHits:'0',clientHits:'0',recentPair:true}])test(`rate limited ${JSON.stringify(limits)}`,async()=>{
  const f=fixture(c=>/as "emailHits"/.test(c.sql)?[limits]:undefined);
  await assert.rejects(f.store.reserveChallenge({hash,emailCipher:'synthetic.email',emailKey,clientHash}),code('rate_limited'));
  assert.ok(!f.calls.some(c=>/insert into/.test(c.sql)));assert.deepEqual(commands(f.calls),['begin','rollback']);
 });
-test('ready invalidates older ready rows under email lock and failed cleanup is sending only',async()=>{
+test('ready changes only its own sending row and failed cleanup is sending only',async()=>{
  const f=fixture();await f.store.markChallengeReady(hash);
- const updates=f.calls.filter(c=>/update customer_auth.challenges/.test(c.sql));assert.equal(updates.length,2);
- assert.ok(f.calls.findIndex(c=>/pg_advisory_xact_lock/.test(c.sql))<f.calls.indexOf(updates[0]!));
- assert.match(updates[0]!.sql,/status='ready'/);assert.match(updates[1]!.sql,/status='sending'/);assert.deepEqual(commands(f.calls),['begin','commit']);
+ const updates=f.calls.filter(c=>/update customer_auth.challenges/.test(c.sql));assert.equal(updates.length,1);
+ assert.match(updates[0]!.sql,/set status='ready'/);assert.match(updates[0]!.sql,/hash=\$1 and status='sending'/);assert.deepEqual(updates[0]!.values,[hash]);
+ assert.ok(!f.calls.some(c=>/status='failed'/.test(c.sql)));assert.deepEqual(commands(f.calls),['begin','commit']);
  const g=fixture();await g.store.markChallengeFailed(hash);assert.match(g.calls.find(c=>/update customer_auth.challenges/.test(c.sql))!.sql,/status='sending'/);
 });
 test('challenge attempt commits before callback continues and fifth attempt may consume atomically',async()=>{

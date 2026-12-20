@@ -1,5 +1,6 @@
 import { IdentityError, type Actor } from '../../core/contracts.js';
 import type { AuthStore, ChallengeInput, NewAuthSession, StoredAuthSession } from '../auth/store-contract.js';
+import { CLIENT_HOURLY_LIMIT, EMAIL_CLIENT_HOURLY_LIMIT, EMAIL_HOURLY_LIMIT } from '../auth/rate-limit.js';
 const denied = () => new IdentityError('unauthenticated', '다시 로그인해 주세요.');
 const unavailable = () => new IdentityError('unavailable', '인증 확인을 잠시 사용할 수 없습니다.');
 type Challenge = ChallengeInput & { expires: number; ready: boolean; attempts: number; reserved: boolean };
@@ -35,12 +36,12 @@ export function createLocalAuthStore({ now = Date.now }: { now?: () => number } 
     },
     async reserveChallenge(input) {
       cleanup(); const time = now(); const emailRates = rates.filter(v => v.email === input.emailKey);
-      if (emailRates.some(v => time - v.at < 60_000) || emailRates.length >= 5
-        || rates.filter(v => v.client === input.clientHash).length >= 20) {
+      const pairRates = emailRates.filter(v => v.client === input.clientHash);
+      if (pairRates.some(v => time - v.at < 60_000) || pairRates.length >= EMAIL_CLIENT_HOURLY_LIMIT
+        || emailRates.length >= EMAIL_HOURLY_LIMIT || rates.filter(v => v.client === input.clientHash).length >= CLIENT_HOURLY_LIMIT) {
         throw new IdentityError('rate_limited', '잠시 뒤 다시 요청해 주세요.');
       }
       if (challenges.size >= 2048 || rates.length >= 8192) throw unavailable();
-      for (const [hash, row] of challenges) if (row.emailKey === input.emailKey) challenges.delete(hash);
       rates.push({ email: input.emailKey, client: input.clientHash, at: time });
       challenges.set(input.hash, { ...input, expires: time + 600_000, ready: false, attempts: 0, reserved: false });
     },

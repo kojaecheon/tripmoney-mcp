@@ -7,6 +7,7 @@ import { withActor } from '../../server/db/actor.js';
 import { guardAuthTestClient } from '../../server/db/auth-test-recovery.js';
 import { createAuthStore } from '../../server/auth/store.js';
 import { open } from '../../server/auth/crypto.js';
+import { emailClientSubject } from '../../server/auth/rate-limit.js';
 import { authFixture, sql, deniedSql, expectCode, digest, deadline, latch, faultPool, type Fault } from './auth-fixtures.js';
 
 // This suite uses synthetic provider responses. It does not prove live provider authentication.
@@ -70,7 +71,7 @@ test('전용 개발 DB의 인증 저장소·서비스 인수 시험 (합성 prov
       await expectCode(s.service.verifyCode(request.challengeToken, '123456'), 'unauthenticated');
     });
 
-    await check('2. 같은 이메일 동시 예약은 1건만 성공하고 두 bucket은 1회만 증가한다', async () => {
+    await check('2. 같은 이메일·client 동시 예약은 1건만 성공하고 세 bucket은 1회만 증가한다', async () => {
       const a = await db.input(), b = await db.input(a.emailKey, a.clientHash);
       const results = await Promise.allSettled([db.store.reserveChallenge(a), db.store.reserveChallenge(b)]);
       assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
@@ -79,37 +80,56 @@ test('전용 개발 DB의 인증 저장소·서비스 인수 시험 (합성 prov
         && rejected.reason.code === 'rate_limited', true);
       const row = (await sql(db.auth, `select count(*)::integer as n,sum(hits)::integer as hits
         from customer_auth.rate_buckets where (scope='email' and subject_hash=$1)
-        or (scope='client' and subject_hash=$2)`, [a.emailKey, a.clientHash])).rows[0];
-      assert.equal(row.n, 2); assert.equal(row.hits, 2);
+        or (scope='client' and subject_hash=$2) or (scope='email_client' and subject_hash=$3)`,
+      [a.emailKey, a.clientHash, emailClientSubject(a.emailKey, a.clientHash)])).rows[0];
+      assert.equal(row.n, 3); assert.equal(row.hits, 3);
       assert.equal((await sql(db.auth, 'select count(*)::integer as n from customer_auth.challenges where hash=any($1::text[])',
         [[a.hash, b.hash]])).rows[0].n, 1);
-      await expectCode(db.store.reserveChallenge(await db.input(a.emailKey)), 'rate_limited');
+      await expectCode(db.store.reserveChallenge(await db.input(a.emailKey, a.clientHash)), 'rate_limited');
+      // Another client for the same email has its own 60-second spacing.
+      await db.store.reserveChallenge(await db.input(a.emailKey));
     });
-    await check('2. 시간당 이메일 5회·client 20회와 이전 시간대 recentEmail 제한을 실제 SQL로 적용한다', async () => {
+    await check('2. 시간당 이메일·client 5회·이메일 15회·client 20회와 이전 시간대 recentPair 제한을 실제 SQL로 적용한다', async () => {
+      const subject = (scope: 'email' | 'client' | 'email_client', input: { emailKey: string; clientHash: string }) =>
+        scope === 'email' ? input.emailKey : scope === 'client' ? input.clientHash : emailClientSubject(input.emailKey, input.clientHash);
       for (const [scope, hits, previous, recent] of [
-        ['email', 5, false, false], ['client', 20, false, false], ['email', 1, true, true],
+        ['email_client', 5, false, false], ['email', 15, false, false], ['client', 20, false, false], ['email_client', 1, true, true],
       ] as const) {
         const input = await db.input();
-        await db.bucket(scope, scope === 'email' ? input.emailKey : input.clientHash, hits, previous, recent);
+        await db.bucket(scope, subject(scope, input), hits, previous, recent);
         await expectCode(db.store.reserveChallenge(input), 'rate_limited');
         assert.equal((await sql(db.auth, 'select count(*)::integer as n from customer_auth.challenges where hash=$1', [input.hash])).rows[0].n, 0);
       }
-      // Below both hourly limits and outside 60 seconds, an actual reservation increments each bucket.
+      // The old per-email rule no longer applies: five hits and a recent request on the email alone are allowed.
+      const old = await db.input();
+      await db.bucket('email', old.emailKey, 5, false, true);
+      await db.store.reserveChallenge(old);
+      // Below every hourly limit and outside 60 seconds, an actual reservation increments each bucket.
       const input = await db.input();
-      await db.bucket('email', input.emailKey, 4); await db.bucket('client', input.clientHash, 19);
+      await db.bucket('email_client', subject('email_client', input), 4); await db.bucket('email', input.emailKey, 14);
+      await db.bucket('client', input.clientHash, 19);
       await db.store.reserveChallenge(input);
       const rows = (await sql(db.auth, `select scope,hits from customer_auth.rate_buckets
-        where (scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2) order by scope`,
-      [input.emailKey, input.clientHash])).rows;
-      assert.deepEqual(rows.map(row => [row.scope, row.hits]), [['client', 20], ['email', 5]]);
+        where (scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2)
+        or (scope='email_client' and subject_hash=$3) order by scope`,
+      [input.emailKey, input.clientHash, subject('email_client', input)])).rows;
+      assert.deepEqual(rows.map(row => [row.scope, row.hits]), [['client', 20], ['email', 15], ['email_client', 5]]);
+    });
+    await check('2. 같은 이메일의 다른 client 요청이 ready가 되어도 기존 ready challenge는 유지된다', async () => {
+      const victim = await db.input(); await db.store.reserveChallenge(victim); await db.store.markChallengeReady(victim.hash);
+      const other = await db.input(victim.emailKey); await db.store.reserveChallenge(other); await db.store.markChallengeReady(other.hash);
+      const rows = (await sql(db.auth, 'select hash,status from customer_auth.challenges where hash=any($1::text[])',
+        [[victim.hash, other.hash]])).rows;
+      assert.deepEqual(rows.map(row => row.status), ['ready', 'ready']);
     });
     await check('2. challenge INSERT 충돌은 먼저 증가한 bucket도 rollback한다', async () => {
       const first = await db.input(); await db.store.reserveChallenge(first);
       const collision = { ...await db.input(), hash: first.hash };
       await expectCode(db.store.reserveChallenge(collision), 'unavailable');
       assert.equal((await sql(db.auth, `select count(*)::integer as n from customer_auth.rate_buckets
-        where (scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2)`,
-      [collision.emailKey, collision.clientHash])).rows[0].n, 0);
+        where (scope='email' and subject_hash=$1) or (scope='client' and subject_hash=$2)
+        or (scope='email_client' and subject_hash=$3)`,
+      [collision.emailKey, collision.clientHash, emailClientSubject(collision.emailKey, collision.clientHash)])).rows[0].n, 0);
     });
 
     await check('3. OTP 거부·provider 장애에도 attempts가 선행 커밋되고 5번째 성공을 허용한다', async () => {

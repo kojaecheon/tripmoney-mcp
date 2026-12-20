@@ -46,9 +46,7 @@ function fixture() {
   };
   const store: AuthStore = {
     async reserveChallenge(input) { checkpoint('reserve'); challenges.set(input.hash, { ...input, state: 'sending', attempts: 0, expired: false }); },
-    async markChallengeReady(key) { checkpoint('ready'); const current = challenges.get(key)!;
-      for (const value of challenges.values()) if (value.emailKey === current.emailKey && value.state === 'ready') value.state = 'failed';
-      current.state = 'ready'; },
+    async markChallengeReady(key) { checkpoint('ready'); challenges.get(key)!.state = 'ready'; },
     async markChallengeFailed(key) { checkpoint('failed'); challenges.get(key)!.state = 'failed'; },
     withChallenge(key, work) { return serial(`c:${key}`, async () => {
       const current = () => { const row = challenges.get(key); if (!row || row.state !== 'ready' || row.expired) denied(); return row!; };
@@ -258,15 +256,16 @@ test('동일 challenge의 동시 검증은 세션 하나만 생성하고 두 번
   const rejected = results.find(result => result.status === 'rejected');
   assert.ok(rejected?.status === 'rejected'); failure('unauthenticated')(rejected.reason);
 });
-test('만료 challenge는 provider 없이 거부하고 새 ready는 이전 ready를 무효화한다', async () => {
+test('만료 challenge는 provider 없이 거부하고 새 ready는 이전 ready를 무효화하지 않는다', async () => {
   const f = fixture(); const auth = f.make(); const first = await auth.requestCode(EMAIL, 'a'.repeat(64));
   f.challenges.get(hash(first.challengeToken))!.expired = true; f.events.length = 0;
   await assert.rejects(auth.verifyCode(first.challengeToken, '123456'), failure('unauthenticated'));
   assert.deepEqual(f.events, ['attempt']);
   const second = await auth.requestCode(EMAIL, 'a'.repeat(64));
   const third = await auth.requestCode(EMAIL, 'a'.repeat(64));
-  await assert.rejects(auth.verifyCode(second.challengeToken, '123456'), failure('unauthenticated'));
+  assert.ok(await auth.verifyCode(second.challengeToken, '123456'));
   assert.ok(await auth.verifyCode(third.challengeToken, '123456'));
+  await assert.rejects(auth.verifyCode(second.challengeToken, '123456'), failure('unauthenticated'));
 });
 test('challenge 복호화와 복호화 이메일 검사는 provider 전에 실행한다', async () => {
   for (const value of ['broken', seal('bad', 'k1', keys, `challenge:${hash(nonce)}`),
@@ -322,14 +321,16 @@ test('이메일 링크는 저장된 challenge 이메일 검증 후 한 번만 �
  await assert.rejects(auth.verifyEmailLink!(challengeToken,{accessToken:tokens().accessToken,refreshToken:'synthetic_refresh'}),failure('unauthenticated'));
  assert.equal(f.sessions.size,1);
 });
-test('이메일 링크의 만료와 재발송 challenge는 provider 전에 거절된다',async()=>{
+test('이메일 링크의 만료·사용 완료 challenge는 provider 전에 거절되고 재발송은 이전 링크를 유지한다',async()=>{
  const f=fixture();const auth=f.make();assert.equal(typeof auth.verifyEmailLink,'function');
  let calls=0;f.provider.verifyEmailLink=async()=>{calls++;return tokens();};
  const first=await auth.requestCode(EMAIL,'a'.repeat(64));f.challenges.get(hash(first.challengeToken))!.expired=true;
  await assert.rejects(auth.verifyEmailLink!(first.challengeToken,{accessToken:tokens().accessToken,refreshToken:'synthetic_refresh'}),failure('unauthenticated'));
- const second=await auth.requestCode(EMAIL,'a'.repeat(64));await auth.requestCode(EMAIL,'a'.repeat(64));
- await assert.rejects(auth.verifyEmailLink!(second.challengeToken,{accessToken:tokens().accessToken,refreshToken:'synthetic_refresh'}),failure('unauthenticated'));
  assert.equal(calls,0);assert.equal(f.sessions.size,0);
+ const second=await auth.requestCode(EMAIL,'a'.repeat(64));await auth.requestCode(EMAIL,'a'.repeat(64));
+ assert.ok(await auth.verifyEmailLink!(second.challengeToken,{accessToken:tokens().accessToken,refreshToken:'synthetic_refresh'}));
+ await assert.rejects(auth.verifyEmailLink!(second.challengeToken,{accessToken:tokens().accessToken,refreshToken:'synthetic_refresh'}),failure('unauthenticated'));
+ assert.equal(calls,1);assert.equal(f.sessions.size,1);
 });
 test('이메일 링크 검증 거절은 challenge 시도를 소비하고 원문 오류를 숨긴다',async()=>{
  const f=fixture();const auth=f.make();assert.equal(typeof auth.verifyEmailLink,'function');
