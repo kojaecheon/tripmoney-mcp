@@ -338,7 +338,9 @@ function parseSettlement(value) {
       ledgerId(closure.closedByMemberId) !== activeFinal.closedByMemberId))) invalid();
   if (canClose && (!activeFinal || closure || final.balances.some(balance => balance.netKrw !== 0) ||
     payments.some(payment => payment.status === 'reported' || payment.status === 'void_requested'))) invalid();
-  return {...row, final, snapshots, payments, closure, canClose, days: list(value.days, value => {
+  if (Object.hasOwn(value, 'canWithdrawVoid') && typeof value.canWithdrawVoid !== 'boolean') invalid();
+  return {...row, final, snapshots, payments, closure, canClose,
+    ...(Object.hasOwn(value, 'canWithdrawVoid') ? {canWithdrawVoid: value.canWithdrawVoid} : {}), days: list(value.days, value => {
       const day = checked(value, ['date'], ['spentKrw']);
       calendarDate(day.date);
       return {...day, current: parseSettlementResult(value.current)};

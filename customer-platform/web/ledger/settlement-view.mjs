@@ -83,6 +83,7 @@ const paymentStatus = {
 };
 function paymentButtonLabel(action, status) {
   if (action === 'payment.requestVoid') return status === 'reported' ? '확인 전 기록 철회' : '지급 취소 요청';
+  if (action === 'payment.withdrawVoid') return '취소 요청 철회';
   return actionLabels[action];
 }
 

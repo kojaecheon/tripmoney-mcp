@@ -156,6 +156,13 @@ export function writePayment({s,trip,rows,memberId,at}: Context, cmd: PaymentCom
       voidPayment(payment,memberId,at);
       rows.confirmedPaymentRevision = revision;
       break;
+    case 'payment.withdrawVoid':
+      if (payment.status !== 'void_requested') throw failure('conflict');
+      if (payment.voidRequestedByMemberId !== memberId) return forbidden();
+      payment.status = 'confirmed';
+      payment.voidRequestedByMemberId = null;
+      payment.voidRequestedAt = null;
+      break;
   }
   payment.revision = revision;
   return payment.id;

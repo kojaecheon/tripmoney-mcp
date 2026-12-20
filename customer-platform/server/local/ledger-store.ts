@@ -178,6 +178,7 @@ function apply(c: Context, cmd: LedgerCommand): string | null {
       return null;
     case 'settlement.finalize': case 'settlement.reopen': case 'settlement.close': return writeSnapshot(c,cmd);
     case 'payment.report': case 'payment.confirm': case 'payment.requestVoid': case 'payment.confirmVoid':
+    case 'payment.withdrawVoid':
       return writePayment(c,cmd);
   }
 }

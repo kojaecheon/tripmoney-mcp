@@ -18,6 +18,7 @@ export const actionLabels = {
   'settlement.finalize': '정산 확정', 'settlement.reopen': '정산 재개', 'settlement.close': '여행 정산 마무리',
   'payment.report': '지급 기록', 'payment.confirm': '받은 지급 확인',
   'payment.requestVoid': '지급 취소 요청', 'payment.confirmVoid': '지급 취소 확인',
+  'payment.withdrawVoid': '지급 취소 요청 철회',
   create: '여행 생성', update: '여행 설정 변경', manage: '동행자 변경',
   issue: '초대 발급', accept: '여행 참여', revoke: '초대 폐기',
 };
@@ -50,8 +51,9 @@ export function paymentAction(ledger, payment) {
   if (!payment || (me !== payment.fromMemberId && me !== payment.toMemberId)) return null;
   if (payment.status === 'reported') return me === payment.fromMemberId ? 'payment.requestVoid' : 'payment.confirm';
   if (payment.status === 'confirmed') return 'payment.requestVoid';
-  if (payment.status === 'void_requested' && payment.voidRequestedByMemberId !== me) return 'payment.confirmVoid';
-  return null;
+  if (payment.status !== 'void_requested') return null;
+  if (payment.voidRequestedByMemberId !== me) return 'payment.confirmVoid';
+  return ledger.settlement?.canWithdrawVoid === false ? null : 'payment.withdrawVoid';
 }
 export const scheduleFields = row => ({
   date: row.date, startTime: row.startTime, endTime: row.endTime, title: row.title, place: row.place, budgetKrw: String(row.budgetKrw),

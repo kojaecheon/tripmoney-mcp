@@ -37,6 +37,7 @@ export type LedgerCommand =
   | { type: 'payment.confirm'; id: string; expectedPaymentRevision: number }
   | { type: 'payment.requestVoid'; id: string; expectedPaymentRevision: number }
   | { type: 'payment.confirmVoid'; id: string; expectedPaymentRevision: number }
+  | { type: 'payment.withdrawVoid'; id: string; expectedPaymentRevision: number }
   | ({ type: 'fx.update' } & LedgerFx);
 export type LedgerChange = Change<{ targetId: string | null }>;
 export type LedgerHistory = {
@@ -65,7 +66,7 @@ export type SettlementDTO = {
   mode: Mode; today: string; dailyTime: string; due: boolean;
   days: { date: string; spentKrw: number; current: SettlementResult }[];
   final: SettlementResult; snapshots: SettlementSnapshot[]; payments: PaymentDTO[];
-  closure: SettlementClosure | null; canClose: boolean;
+  closure: SettlementClosure | null; canClose: boolean; canWithdrawVoid?: boolean;
 };
 export type LedgerSummary = {
   allocatedKrw: number; spentKrw: number; remainingKrw: number; unassignedKrw: number;
