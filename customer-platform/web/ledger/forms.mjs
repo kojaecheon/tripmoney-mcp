@@ -71,6 +71,21 @@ export function tripDates(ledger) {
   }
   return dates;
 }
+// Google Maps URLs need no API key. The memo leaves the browser only when the traveller opens the link.
+const MAPS_URL_LIMIT = 2048;
+export function placeMapLink(row) {
+  const place = typeof row?.place === 'string' ? row.place.trim() : '';
+  if (!place) return null;
+  const base = 'https://www.google.com/maps/search/?';
+  const search = new URLSearchParams({api: '1', query: place});
+  const ref = row.placeRef;
+  if (ref?.provider === 'google' && typeof ref.placeId === 'string' && ref.placeId) {
+    const exact = new URLSearchParams(search);
+    exact.set('query_place_id', ref.placeId);
+    if (base.length + exact.toString().length <= MAPS_URL_LIMIT) return base + exact;
+  }
+  return base.length + search.toString().length <= MAPS_URL_LIMIT ? base + search : null;
+}
 export const dayLabel = date => new Intl.DateTimeFormat('ko-KR', {dateStyle: 'full', timeZone: 'UTC'})
   .format(new Date(date + 'T00:00:00Z'));
 const seoulClock = new Intl.DateTimeFormat('ko-KR', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul'});
