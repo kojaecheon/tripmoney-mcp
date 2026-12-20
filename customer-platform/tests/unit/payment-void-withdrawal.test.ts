@@ -111,7 +111,8 @@ test('only the requester may withdraw; others are forbidden and other statuses c
 test('withdrawal resolves the void-request deadlock so the trip can be closed', async t => {
   const f = await fixture(t);
   await f.changePayment('payment.requestVoid',f.paymentId);
-  await f.manage(f.editor.memberId,'viewer',true);
+  // The other party can no longer be demoted while the request is open, and may simply never answer it.
+  await assert.rejects(f.manage(f.editor.memberId,'viewer',true),{code:'conflict',reason:'settlement_pending'});
   await f.run({type:'settlement.finalize',date:null});
   assert.equal((await f.get()).settlement.canClose,false);
   await assert.rejects(f.run({type:'settlement.close'}),{code:'conflict'});
