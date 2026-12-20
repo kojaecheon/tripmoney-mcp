@@ -311,3 +311,31 @@ test('an invite kept across a session expiry is never released to a different ac
  assert.equal(c.inviteForLogin('b@example.invalid'),null);
  c.destroy();
 });
+
+test('a second expiry keeps the invite with the same account and a newly opened link has no owner',async()=>{
+ let expired=false;
+ let currentAccount='a';
+ const inspections:string[]=[];
+ const c=ready({
+  me:async()=>{
+   if(expired)throw new ApiError(401,'unauthenticated');
+   return {me:{userId:currentAccount,email:`${currentAccount}@example.invalid`,expiresAt:'2026-11-09T00:00:00Z'}};
+  },
+  inspectInvite:async token=>{inspections.push(`${currentAccount}:${token}`);return pendingInvite('부산 여행');},
+ });
+ await c.setInviteToken('first-invite');
+ await c.setAccount('a','a@example.invalid');
+ expired=true;await c.recheckAccount();
+ expired=false;await c.setAccount('a','a@example.invalid');
+ assert.equal(c.state.invite?.state,'pending');
+ expired=true;await c.recheckAccount();
+ assert.equal(c.inviteForLogin('a@example.invalid'),'first-invite');
+ assert.equal(c.inviteForLogin('b@example.invalid'),null);
+ await c.setInviteToken('second-invite');
+ assert.equal(c.inviteForLogin('b@example.invalid'),'second-invite');
+ expired=false;currentAccount='b';
+ await c.setAccount('b','b@example.invalid');
+ assert.equal(c.state.invite?.state,'pending');
+ assert.deepEqual(inspections,['a:first-invite','a:first-invite','b:second-invite']);
+ c.destroy();
+});
